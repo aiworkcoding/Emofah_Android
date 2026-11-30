@@ -2065,7 +2065,7 @@ fun EmofahAppShell(
                 scope.launch {
                     try {
                         val credentialManager = androidx.credentials.CredentialManager.create(this@MainActivity)
-                        val googleIdOption = androidx.credentials.GetGoogleIdOption.Builder()
+                        val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
                             .setServerClientId("345557228095-apps.googleusercontent.com")
                             .setFilterByAuthorizedAccounts(false)
                             .build()
