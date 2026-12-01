@@ -37,6 +37,17 @@ class SaleHistoryRepository(
     fun observeAllSalesWithItems(): Flow<List<LocalSaleWithItems>> =
         saleDao.observeAllSalesWithItems()
 
+    fun observeAllSales(): Flow<List<com.emofah.agencies.data.local.entities.LocalSaleEntity>> =
+        saleDao.observeAllSales()
+
+    suspend fun getAllSales(): List<com.emofah.agencies.data.local.entities.LocalSaleEntity> = withContext(Dispatchers.IO) {
+        saleDao.getAllSales()
+    }
+
+    suspend fun getSalesBetween(startTimeEpochMs: Long, endTimeEpochMs: Long): List<com.emofah.agencies.data.local.entities.LocalSaleEntity> = withContext(Dispatchers.IO) {
+        saleDao.getSalesBetween(startTimeEpochMs, endTimeEpochMs)
+    }
+
     suspend fun reverseSale(
         saleWithItems: LocalSaleWithItems,
         reason: String,

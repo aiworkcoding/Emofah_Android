@@ -339,6 +339,19 @@ interface SaleDao {
         insertAuditEvent(auditEvent)
     }
 
+    @Query("SELECT * FROM local_sales ORDER BY created_at_epoch_ms DESC")
+    fun observeAllSales(): Flow<List<LocalSaleEntity>>
+
+    @Query("SELECT * FROM local_sales ORDER BY created_at_epoch_ms DESC")
+    suspend fun getAllSales(): List<LocalSaleEntity>
+
+    @Query("SELECT * FROM local_sales WHERE created_at_epoch_ms BETWEEN :startTimeEpochMs AND :endTimeEpochMs ORDER BY created_at_epoch_ms DESC")
+    suspend fun getSalesBetween(startTimeEpochMs: Long, endTimeEpochMs: Long): List<LocalSaleEntity>
+
+    @Transaction
+    @Query("SELECT * FROM local_sales WHERE created_at_epoch_ms BETWEEN :startTimeEpochMs AND :endTimeEpochMs ORDER BY created_at_epoch_ms DESC")
+    suspend fun getSalesWithItemsBetween(startTimeEpochMs: Long, endTimeEpochMs: Long): List<LocalSaleWithItems>
+
     @Transaction
     @Query("SELECT * FROM local_sales ORDER BY created_at_epoch_ms DESC")
     fun observeAllSalesWithItems(): Flow<List<LocalSaleWithItems>>
