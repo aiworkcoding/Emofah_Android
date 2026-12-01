@@ -6,7 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class TransactionHistoryRepository(context: Context) {
-    private val database = EmofahDatabase.getDatabase(context.applicationContext)
+    private val database = EmofahDatabase.getInstance(context.applicationContext)
     private val saleDao = database.saleDao()
     private val productDao = database.productDao()
     private val syncDao = database.syncQueueDao()
@@ -16,21 +16,26 @@ class TransactionHistoryRepository(context: Context) {
 
         try {
             // 1. Sales from Room
-            val sales = saleDao.getAllSales()
-            for (sale in sales) {
+            val salesWithItems = saleDao.getAllSalesWithItems()
+            for (record in salesWithItems) {
+                val sale = record.sale
+                val items = record.items
+                val totalQty = items.sumOf { it.quantity }
+                val productId = items.firstOrNull()?.productId ?: 0L
+                val unitPrice = items.firstOrNull()?.unitSellPrice ?: sale.totalAmount
                 list.add(
                     UnifiedTransactionItem(
-                        id = "sale_${sale.saleId}",
+                        id = "sale_${sale.clientSaleId}",
                         type = UnifiedTransactionType.SALE,
-                        title = "Sale #${sale.saleId} (Qty: ${sale.qtySold})",
-                        subtitle = "Product ID: ${sale.productId}",
-                        timestamp = sale.saleDateMs,
-                        amount = sale.totalPrice,
+                        title = "Sale #${sale.clientSaleId.take(8)} (Qty: $totalQty)",
+                        subtitle = "Product ID: $productId",
+                        timestamp = sale.createdAtEpochMs,
+                        amount = sale.totalAmount,
                         paymentMethod = sale.paymentMethod,
                         syncStatus = sale.syncStatus,
                         referenceCode = sale.idempotencyKey,
-                        isReversedOrVoid = sale.syncStatus.contains("REVERSED", true) || sale.syncStatus.contains("VOID", true),
-                        rawDetails = "Sale ID: ${sale.saleId}, Product ID: ${sale.productId}, Qty: ${sale.qtySold}, Unit Price: KES ${sale.unitSellPrice}, Total: KES ${sale.totalPrice}, Payment: ${sale.paymentMethod}, Status: ${sale.syncStatus}"
+                        isReversedOrVoid = sale.isReversed || sale.syncStatus.contains("REVERSED", true) || sale.syncStatus.contains("VOID", true),
+                        rawDetails = "Sale ID: ${sale.clientSaleId}, Product ID: $productId, Qty: $totalQty, Unit Price: KES $unitPrice, Total: KES ${sale.totalAmount}, Payment: ${sale.paymentMethod}, Status: ${sale.syncStatus}"
                     )
                 )
             }

@@ -344,6 +344,10 @@ interface SaleDao {
     fun observeAllSalesWithItems(): Flow<List<LocalSaleWithItems>>
 
     @Transaction
+    @Query("SELECT * FROM local_sales ORDER BY created_at_epoch_ms DESC")
+    suspend fun getAllSalesWithItems(): List<LocalSaleWithItems>
+
+    @Transaction
     @Query("SELECT * FROM local_sales WHERE client_sale_id = :clientSaleId LIMIT 1")
     suspend fun getSaleWithItems(clientSaleId: String): LocalSaleWithItems?
 
