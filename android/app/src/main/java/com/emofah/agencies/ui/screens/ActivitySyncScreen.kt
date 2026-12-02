@@ -130,6 +130,7 @@ fun ActivitySyncScreen(
     isRunningRecovery: Boolean = false,
     recoveryStatusMessage: String? = null,
     onRunRecoveryCleanup: () -> Unit = {},
+    onOpenFullTransactionHistory: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.emofahColors
@@ -299,6 +300,18 @@ fun ActivitySyncScreen(
                 dailySummary?.let { daily ->
                     item(key = "daily_summary_card") {
                         DailyOperationalSummaryCard(summary = daily)
+                    }
+                }
+
+                item(key = "full_transaction_history_button") {
+                    OutlinedButton(
+                        onClick = onOpenFullTransactionHistory,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                    ) {
+                        Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("View Full Unified Transaction History")
                     }
                 }
 

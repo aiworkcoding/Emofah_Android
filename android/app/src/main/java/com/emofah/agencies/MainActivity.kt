@@ -628,6 +628,7 @@ fun EmofahAppShell(
     var isServiceOperationsMode by remember { mutableStateOf(false) }
     var isSubmittingService by remember { mutableStateOf(false) }
     var serviceOperationResult by remember { mutableStateOf<ServiceOperationResult?>(null) }
+    var isTransactionHistoryMode by remember { mutableStateOf(false) }
 
     LaunchedEffect(confirmedSaleProduct?.id) {
         val pid = confirmedSaleProduct?.id
@@ -758,6 +759,7 @@ fun EmofahAppShell(
         EmofahDestination.Scan -> registerUnknownDraft != null || activeCapture != null
         EmofahDestination.Stock -> stockRegisterDraft != null || isPhysicalCountingMode || isAdjustingStockMode || isReceivingStockMode
         EmofahDestination.Money -> isReceiptCaptureMode
+        EmofahDestination.Activity -> isTransactionHistoryMode
         else -> false
     }
 
@@ -787,6 +789,7 @@ fun EmofahAppShell(
                 }
             }
             EmofahDestination.Money -> if (isReceiptCaptureMode) isReceiptCaptureMode = false
+            EmofahDestination.Activity -> if (isTransactionHistoryMode) isTransactionHistoryMode = false
             else -> Unit
         }
     }
