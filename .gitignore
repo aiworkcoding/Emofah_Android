@@ -11,6 +11,7 @@ android/build/
 android/app/build/
 android/local.properties
 android/.idea/
+android-sdk/
 *.apk
 *.aab
 *.jks
