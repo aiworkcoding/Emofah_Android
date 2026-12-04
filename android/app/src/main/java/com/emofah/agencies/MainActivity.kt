@@ -1,6 +1,8 @@
 package com.emofah.agencies
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
@@ -87,6 +89,7 @@ import com.emofah.agencies.sales.SaleHistoryMapper
 import com.emofah.agencies.sales.SaleHistoryRepository
 import com.emofah.agencies.sales.SalePreferencesStore
 import com.emofah.agencies.sales.SaleTransactionRepository
+import com.emofah.agencies.financial.BusinessBalanceReport
 import com.emofah.agencies.financial.FinancialMonitoringPrefs
 import com.emofah.agencies.financial.ManualFinancialOutcome
 import com.emofah.agencies.financial.MpesaCaptureOutcome
@@ -208,6 +211,12 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         pendingNotificationRoute = intent.getStringExtra(EmofahNotificationManager.EXTRA_TARGET_ROUTE)
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -464,6 +473,7 @@ fun EmofahAppShell(
     }
     val latestUnlinkedMpesaInflow = pendingSharedTransactions.firstOrNull()
     var remoteRecentSales by remember { mutableStateOf<List<RemoteRecentSale>>(emptyList()) }
+    var remoteBalanceSummary by remember { mutableStateOf<BusinessBalanceReport?>(null) }
     var activeMpesaSaleEvent by remember { mutableStateOf<PendingFinancialEventEntity?>(null) }
     var activeMpesaServiceEvent by remember { mutableStateOf<PendingFinancialEventEntity?>(null) }
     var financialMonitoringState by remember { mutableStateOf(financialMonitoringPrefs.readState()) }
@@ -541,6 +551,7 @@ fun EmofahAppShell(
             val sharedRes = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
             if (sharedRes is SharedTransactionsFetchOutcome.Success) {
                 remoteRecentSales = sharedRes.recentSales
+                sharedRes.serverSummary?.let { remoteBalanceSummary = it }
             }
         }
         EmofahNotificationManager.notifySyncAttentionIfNeeded(app, summary)
@@ -568,6 +579,7 @@ fun EmofahAppShell(
                 val res = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                 if (res is SharedTransactionsFetchOutcome.Success) {
                     remoteRecentSales = res.recentSales
+                    res.serverSummary?.let { remoteBalanceSummary = it }
                 }
             }
             delay(15_000L)
@@ -725,6 +737,7 @@ fun EmofahAppShell(
                     val refreshed = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                     if (refreshed is SharedTransactionsFetchOutcome.Success) {
                         remoteRecentSales = refreshed.recentSales
+                        refreshed.serverSummary?.let { remoteBalanceSummary = it }
                     }
                     outcome.message
                 }
@@ -883,6 +896,7 @@ fun EmofahAppShell(
                                             val refreshed = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                                             if (refreshed is SharedTransactionsFetchOutcome.Success) {
                                                 remoteRecentSales = refreshed.recentSales
+                                                refreshed.serverSummary?.let { remoteBalanceSummary = it }
                                             }
                                             ServiceOperationResult.SuccessOnline(
                                                 serverServiceId = clsOutcome.event.linkedServiceId ?: draft.clientServiceId,
@@ -1242,6 +1256,7 @@ fun EmofahAppShell(
                                         val refreshed = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                                         if (refreshed is SharedTransactionsFetchOutcome.Success) {
                                             remoteRecentSales = refreshed.recentSales
+                                            refreshed.serverSummary?.let { remoteBalanceSummary = it }
                                         }
                                         " ${clsOutcome.message}"
                                     }
@@ -1595,6 +1610,7 @@ fun EmofahAppShell(
                         isSyncing = isManualSyncing,
                         mpesaInflowLinks = mpesaLinks,
                         remoteRecentSales = remoteRecentSales,
+                        serverBalanceReport = remoteBalanceSummary,
                         onUseMpesaForSale = ::useMpesaForSale,
                         onUseMpesaForService = ::useMpesaForService,
                         onDismissMpesaInflow = ::dismissMpesaInflow,
@@ -1614,6 +1630,7 @@ fun EmofahAppShell(
                                         val refreshed = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                                         if (refreshed is SharedTransactionsFetchOutcome.Success) {
                                             remoteRecentSales = refreshed.recentSales
+                                            refreshed.serverSummary?.let { remoteBalanceSummary = it }
                                         }
                                         clsOutcome.message
                                     }
@@ -1658,6 +1675,7 @@ fun EmofahAppShell(
                                             val refreshed = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                                             if (refreshed is SharedTransactionsFetchOutcome.Success) {
                                                 remoteRecentSales = refreshed.recentSales
+                                                refreshed.serverSummary?.let { remoteBalanceSummary = it }
                                             }
                                             "Saved in Supabase (${evt.transactionReference ?: "M-Pesa"} · Ksh ${evt.amount.toInt()}). Classify on Android or Desktop."
                                         } else {
@@ -1689,6 +1707,7 @@ fun EmofahAppShell(
                                             val refreshed = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                                             if (refreshed is SharedTransactionsFetchOutcome.Success) {
                                                 remoteRecentSales = refreshed.recentSales
+                                                refreshed.serverSummary?.let { remoteBalanceSummary = it }
                                             }
                                             "Saved Ksh ${outcome.event.amount.toInt()} (${outcome.event.direction}) in Supabase · awaiting classification."
                                         } else {
@@ -1709,6 +1728,7 @@ fun EmofahAppShell(
                                     val refreshed = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                                     if (refreshed is SharedTransactionsFetchOutcome.Success) {
                                         remoteRecentSales = refreshed.recentSales
+                                        refreshed.serverSummary?.let { remoteBalanceSummary = it }
                                     }
                                 }
                                 syncTelemetry.recordAttempt(System.currentTimeMillis(), result)
@@ -1916,6 +1936,7 @@ fun EmofahAppShell(
                                 val sharedRes = sharedTransactionSyncRepository.refreshSharedTransactionsFromServer(app)
                                 if (sharedRes is SharedTransactionsFetchOutcome.Success) {
                                     remoteRecentSales = sharedRes.recentSales
+                                    sharedRes.serverSummary?.let { remoteBalanceSummary = it }
                                 }
                                 repository.syncCatalogueAndRebuildIndex(forceNetwork = true)
                                 val refreshed = orderRepository.fetchOrders(
@@ -2066,8 +2087,13 @@ fun EmofahAppShell(
             },
             onSignInWithGoogle = {
                 scope.launch {
+                    val activity = context.findActivity()
+                    if (activity == null) {
+                        syncUiMessage = "Google Sign-In requires an active screen window."
+                        return@launch
+                    }
                     try {
-                        val credentialManager = androidx.credentials.CredentialManager.create(this@MainActivity)
+                        val credentialManager = androidx.credentials.CredentialManager.create(activity)
                         val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder()
                             .setServerClientId("345557228095-apps.googleusercontent.com")
                             .setFilterByAuthorizedAccounts(false)
@@ -2075,7 +2101,7 @@ fun EmofahAppShell(
                         val request = androidx.credentials.GetCredentialRequest.Builder()
                             .addCredentialOption(googleIdOption)
                             .build()
-                        val result = credentialManager.getCredential(this@MainActivity, request)
+                        val result = credentialManager.getCredential(activity, request)
                         val credential = result.credential
                         if (credential is androidx.credentials.CustomCredential &&
                             credential.type == com.google.android.libraries.identity.googleid.GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL

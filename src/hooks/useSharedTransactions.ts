@@ -21,6 +21,7 @@ export function useSharedTransactions() {
   const [transactions, setTransactions] = useState<SharedFinancialTransaction[]>([]);
   const [recentSales, setRecentSales] = useState<RecentSaleOption[]>([]);
   const [history, setHistory] = useState<ClassificationHistoryEntry[]>([]);
+  const [serverSummary, setServerSummary] = useState<BusinessBalanceSummary | null>(null);
   const [products, setProducts] = useState<ProductIdentity[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -56,6 +57,7 @@ export function useSharedTransactions() {
         setTransactions(txResult.transactions);
         setRecentSales(txResult.recentSales);
         setHistory(txResult.history);
+        setServerSummary(txResult.serverSummary ?? null);
         setRpcDeployed(txResult.rpcDeployed);
         setWarning(txResult.warning || null);
         setError(null);
@@ -188,27 +190,43 @@ export function useSharedTransactions() {
   );
 
   const summary: BusinessBalanceSummary = useMemo(
-    () => computeBusinessBalanceSummary(transactions),
-    [transactions]
+    () => (rpcDeployed && serverSummary ? serverSummary : computeBusinessBalanceSummary(transactions)),
+    [rpcDeployed, serverSummary, transactions]
   );
 
   const captureTransaction = useCallback(
     async (params: Parameters<typeof captureFinancialTransaction>[0]) => {
-      const newTx = await captureFinancialTransaction(params);
-      setTransactions((prev) => [
-        newTx,
-        ...prev.filter(
-          (t) =>
-            t.id !== newTx.id &&
-            (!newTx.referenceCode || t.referenceCode !== newTx.referenceCode)
-        ),
-      ]);
-      setActionFeedback({
-        tone: 'success',
-        message: `Captured ${newTx.direction === 'INFLOW' ? 'received' : 'sent'} Ksh ${newTx.amount.toLocaleString()} (${newTx.referenceCode || 'New'}). Awaiting classification.`,
-      });
-      void refresh({ silent: true });
-      return newTx;
+      try {
+        const newTx = await captureFinancialTransaction(params);
+        setTransactions((prev) => [
+          newTx,
+          ...prev.filter(
+            (t) =>
+              t.id !== newTx.id &&
+              (!newTx.referenceCode || t.referenceCode !== newTx.referenceCode)
+          ),
+        ]);
+        setServerSummary((prev) =>
+          prev
+            ? {
+                ...prev,
+                pendingCount: prev.pendingCount + 1,
+                pendingExcludedAmount:
+                  Math.round((prev.pendingExcludedAmount + (Number(newTx.amount) || 0)) * 100) / 100,
+              }
+            : prev
+        );
+        setActionFeedback({
+          tone: 'success',
+          message: `Captured ${newTx.direction === 'INFLOW' ? 'received' : 'sent'} Ksh ${newTx.amount.toLocaleString()} (${newTx.referenceCode || 'New'}). Awaiting classification.`,
+        });
+        void refresh({ silent: true });
+        return newTx;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to capture transaction in Supabase.';
+        setActionFeedback({ tone: 'error', message: msg });
+        throw err;
+      }
     },
     [refresh]
   );

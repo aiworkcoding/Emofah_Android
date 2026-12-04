@@ -22,10 +22,11 @@ import {
   Briefcase,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import type {
-  BusinessBalanceSummary,
-  RecentSaleOption,
-  SharedFinancialTransaction,
+import {
+  canClassifyAsRevenue,
+  type BusinessBalanceSummary,
+  type RecentSaleOption,
+  type SharedFinancialTransaction,
 } from '../services/financialBalance';
 import type { captureFinancialTransaction } from '../services/financialTransactions';
 import type { ProductIdentity } from '../services/productCatalog';
@@ -271,22 +272,28 @@ export function AndroidHubView({
                           Saved in Supabase · awaiting classification (excluded from Business Balance until classified)
                         </div>
 
-                        <div className="grid grid-cols-2 gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onOpenClassifyModal?.(pendingTx, 'product')}
-                            className="h-8 rounded-xl bg-[#14558a] dark:bg-[#43b1d4] text-white dark:text-[#060d18] text-[10px] font-bold flex items-center justify-center cursor-pointer"
-                          >
-                            Link Product
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onOpenClassifyModal?.(pendingTx, 'service')}
-                            className="h-8 rounded-xl border border-[#14558a]/35 dark:border-[#43b1d4]/40 bg-white/60 dark:bg-[#0d1f36]/60 text-[#103c60] dark:text-[#f1f5f9] text-[10px] font-bold flex items-center justify-center cursor-pointer"
-                          >
-                            Link Service
-                          </button>
-                        </div>
+                        {canClassifyAsRevenue(pendingTx) ? (
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => onOpenClassifyModal?.(pendingTx, 'product')}
+                              className="h-8 rounded-xl bg-[#14558a] dark:bg-[#43b1d4] text-white dark:text-[#060d18] text-[10px] font-bold flex items-center justify-center cursor-pointer"
+                            >
+                              Link Product
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onOpenClassifyModal?.(pendingTx, 'service')}
+                              className="h-8 rounded-xl border border-[#14558a]/35 dark:border-[#43b1d4]/40 bg-white/60 dark:bg-[#0d1f36]/60 text-[#103c60] dark:text-[#f1f5f9] text-[10px] font-bold flex items-center justify-center cursor-pointer"
+                            >
+                              Link Service
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="text-[10px] font-medium text-[#64748b] dark:text-[#94a3b8]">
+                            Non-revenue outflow/deposit/reversal — cannot be linked as a product or service sale.
+                          </div>
+                        )}
 
                         <div className="flex items-center justify-between pt-0.5 text-[10px]">
                           <span className="text-[#64748b] dark:text-[#94a3b8]">Personal or non-business?</span>
@@ -1039,6 +1046,10 @@ export function AndroidHubView({
                             });
                             setSimMoneyMsg(`Saved in Supabase: Ref ${ref} (Ksh 1,500). PENDING_CLASSIFICATION.`);
                           }
+                        } catch (err) {
+                          setSimMoneyMsg(
+                            `Capture failed: ${err instanceof Error ? err.message : 'Unable to save transaction.'}`
+                          );
                         } finally {
                           setIsCapturingSms(false);
                         }
@@ -1069,6 +1080,10 @@ export function AndroidHubView({
                             });
                             setSimMoneyMsg(`Saved in Supabase: Ref ${ref} (Ksh 850). PENDING_CLASSIFICATION.`);
                           }
+                        } catch (err) {
+                          setSimMoneyMsg(
+                            `Capture failed: ${err instanceof Error ? err.message : 'Unable to save transaction.'}`
+                          );
                         } finally {
                           setIsCapturingSms(false);
                         }
@@ -1123,6 +1138,10 @@ export function AndroidHubView({
                               setSimMoneyMsg(`Saved in Supabase: Ref ${ref} (Ksh ${amount.toLocaleString()}). Awaiting classification.`);
                               setCustomSmsText('');
                             }
+                          } catch (err) {
+                            setSimMoneyMsg(
+                              `Capture failed: ${err instanceof Error ? err.message : 'Unable to save transaction.'}`
+                            );
                           } finally {
                             setIsCapturingSms(false);
                           }
@@ -1199,20 +1218,28 @@ export function AndroidHubView({
 
                             {isPending ? (
                               <div className="flex items-center gap-1 pt-1">
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenClassifyModal?.(tx, 'product')}
-                                  className="flex-1 py-1 px-1 rounded-lg bg-[#14558a] dark:bg-[#43b1d4] text-white dark:text-[#060d18] text-[9px] font-bold cursor-pointer"
-                                >
-                                  Product
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onOpenClassifyModal?.(tx, 'service')}
-                                  className="flex-1 py-1 px-1 rounded-lg border border-[#14558a]/25 dark:border-[#43b1d4]/30 text-[#103c60] dark:text-[#f1f5f9] text-[9px] font-bold cursor-pointer"
-                                >
-                                  Service
-                                </button>
+                                {canClassifyAsRevenue(tx) ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenClassifyModal?.(tx, 'product')}
+                                      className="flex-1 py-1 px-1 rounded-lg bg-[#14558a] dark:bg-[#43b1d4] text-white dark:text-[#060d18] text-[9px] font-bold cursor-pointer"
+                                    >
+                                      Product
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenClassifyModal?.(tx, 'service')}
+                                      className="flex-1 py-1 px-1 rounded-lg border border-[#14558a]/25 dark:border-[#43b1d4]/30 text-[#103c60] dark:text-[#f1f5f9] text-[9px] font-bold cursor-pointer"
+                                    >
+                                      Service
+                                    </button>
+                                  </>
+                                ) : (
+                                  <span className="flex-1 text-[9px] text-[#64748b] dark:text-[#94a3b8]">
+                                    Non-revenue
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => onOpenClassifyModal?.(tx, 'non_business')}

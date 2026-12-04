@@ -147,6 +147,30 @@ def test_scenario_3_multiple_assertions_fail() -> None:
     print("  -> Passed.")
 
 
+def test_scenario_4_pre_test_failure_and_all_skipped_rejected() -> None:
+    print("Testing Scenario 4: Pre-test Gradle failure leaves missing reports & all-skipped suite is rejected...")
+    with tempfile.TemporaryDirectory() as tmpdir:
+        missing_reports_dir = os.path.join(tmpdir, "test-results", "testDebugUnitTest")
+        rc, _, err = run_command([sys.executable, VERIFY_SCRIPT, missing_reports_dir])
+        assert rc == 2, f"Expected rc=2 for pre-test missing reports, got {rc}"
+        assert "TEST_REPORT_ERROR" in err
+
+        all_skipped_dir = os.path.join(tmpdir, "all_skipped")
+        os.makedirs(all_skipped_dir, exist_ok=True)
+        xml_skipped = """<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.emofah.agencies.SkippedOnlyTest" tests="2" skipped="2" failures="0" errors="0">
+  <testcase name="skippedA" classname="com.emofah.agencies.SkippedOnlyTest"><skipped/></testcase>
+  <testcase name="skippedB" classname="com.emofah.agencies.SkippedOnlyTest"><skipped/></testcase>
+</testsuite>
+"""
+        with open(os.path.join(all_skipped_dir, "TEST-com.emofah.agencies.SkippedOnlyTest.xml"), "w") as f:
+            f.write(xml_skipped)
+        rc_skip, _, err_skip = run_command([sys.executable, VERIFY_SCRIPT, all_skipped_dir])
+        assert rc_skip == 2, f"Expected rc=2 when all tests are skipped (0 passed), got {rc_skip}"
+        assert "Zero executed unit tests passed" in err_skip
+    print("  -> Passed.")
+
+
 def test_scenario_5_missing_junit_xml() -> None:
     print("Testing Scenario 5: Missing JUnit XML directory or empty directory...")
     # Non-existent directory
@@ -199,6 +223,29 @@ def test_scenario_7_multi_directory_failure_isolation() -> None:
     print("  -> Passed.")
 
 
+def test_scenario_8_verify_cli_error_and_daemon_disappeared() -> None:
+    print("Testing Scenario 8: Verify script non-zero crash handling & daemon disappeared classification...")
+    rc_cli, _, _ = run_command([sys.executable, VERIFY_SCRIPT])
+    assert rc_cli != 0, "Expected non-zero exit when verify-test-results.py is invoked without arguments"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mock_gradlew = os.path.join(tmpdir, "mock_gradlew.sh")
+        with open(mock_gradlew, "w") as f:
+            f.write("""#!/usr/bin/env bash
+echo "Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)"
+exit 1
+""")
+        os.chmod(mock_gradlew, 0o755)
+        env = os.environ.copy()
+        env["GRADLE_WRAPPER_CMD"] = mock_gradlew
+        env["GRADLE_RETRY_MAX_ATTEMPTS"] = "3"
+        rc_daemon, _, err_daemon = run_command(["bash", GRADLE_RETRY_SCRIPT, ":app:assembleDebug"], env=env)
+        assert rc_daemon == 1
+        assert "GRADLE_DAEMON_DISAPPEARED_FAILURE" in err_daemon
+        assert "MEMORY_EXHAUSTION_FAILURE" not in err_daemon
+    print("  -> Passed.")
+
+
 def test_scenario_9_transient_retry() -> None:
     print("Testing Scenario 9: Transient network failure retried by gradle-with-retry.sh...")
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -229,7 +276,7 @@ fi
         env["GRADLE_RETRY_MAX_ATTEMPTS"] = "3"
         env["GRADLE_RETRY_DELAY_SEC"] = "0"
 
-        rc, out, err = run_command([GRADLE_RETRY_SCRIPT, ":app:dependencies"], env=env)
+        rc, out, err = run_command(["bash", GRADLE_RETRY_SCRIPT, ":app:dependencies"], env=env)
         assert rc == 0, f"Expected transient retry to succeed, got rc={rc}. Stderr: {err}"
         assert "Transient repository/network error detected" in err
         assert "BUILD SUCCESSFUL" in out
@@ -262,7 +309,7 @@ exit 1
         env["GRADLE_RETRY_MAX_ATTEMPTS"] = "3"
         env["GRADLE_RETRY_DELAY_SEC"] = "0"
 
-        rc, out, err = run_command([GRADLE_RETRY_SCRIPT, ":app:testDebugUnitTest"], env=env)
+        rc, out, err = run_command(["bash", GRADLE_RETRY_SCRIPT, ":app:testDebugUnitTest"], env=env)
         assert rc == 1, f"Expected rc=1, got {rc}"
         assert "Deterministic Gradle failure detected (exit code 1); aborting without retry." in err
         assert "UNIT_TEST_FAILURE" in err
@@ -288,7 +335,7 @@ exit 1
         env["GRADLE_WRAPPER_CMD"] = mock_gradlew
         env["GRADLE_RETRY_MAX_ATTEMPTS"] = "3"
 
-        rc, out, err = run_command([GRADLE_RETRY_SCRIPT, ":app:assembleDebug"], env=env)
+        rc, out, err = run_command(["bash", GRADLE_RETRY_SCRIPT, ":app:assembleDebug"], env=env)
         assert rc == 1
         assert "MEMORY_EXHAUSTION_FAILURE" in err
         assert "JVM memory exhaustion detected" in err
@@ -311,7 +358,7 @@ exit 1
         env["GRADLE_WRAPPER_CMD"] = mock_gradlew
         env["GRADLE_RETRY_MAX_ATTEMPTS"] = "3"
 
-        rc, out, err = run_command([GRADLE_RETRY_SCRIPT, ":app:compileDebugKotlin"], env=env)
+        rc, out, err = run_command(["bash", GRADLE_RETRY_SCRIPT, ":app:compileDebugKotlin"], env=env)
         assert rc == 1
         assert "PROJECT_COMPILATION_FAILURE" in err
         assert "Deterministic Gradle failure detected" in err
@@ -323,14 +370,16 @@ def main() -> None:
     test_scenario_1_all_tests_pass()
     test_scenario_2_one_assertion_fails()
     test_scenario_3_multiple_assertions_fail()
+    test_scenario_4_pre_test_failure_and_all_skipped_rejected()
     test_scenario_5_missing_junit_xml()
     test_scenario_6_malformed_xml()
     test_scenario_7_multi_directory_failure_isolation()
+    test_scenario_8_verify_cli_error_and_daemon_disappeared()
     test_scenario_9_transient_retry()
     test_scenario_10_deterministic_failure_no_retry()
     test_scenario_11_memory_exhaustion()
     test_scenario_12_compilation_failure()
-    print("=== ALL 10 STAGE 9 PIPELINE TESTS PASSED CLEANLY ===")
+    print("=== ALL 12 STAGE 9 PIPELINE TESTS PASSED CLEANLY ===")
 
 
 if __name__ == "__main__":

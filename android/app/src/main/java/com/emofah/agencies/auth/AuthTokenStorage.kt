@@ -14,6 +14,10 @@ import javax.crypto.spec.GCMParameterSpec
 interface SecureKeyValueStore {
     fun getString(key: String): String?
     fun putString(key: String, value: String?)
+    fun tryPutString(key: String, value: String?): Boolean {
+        putString(key, value)
+        return true
+    }
     fun remove(key: String)
 }
 
@@ -35,6 +39,10 @@ class AndroidKeyStoreTokenStorage(
     private var cachedSecretKey: SecretKey? = null
     private val keyLock = Any()
 
+    @Volatile
+    var lastStorageFailure: String? = null
+        private set
+
     override fun getString(key: String): String? {
         val cached = memoryCache[key]
         if (cached != null) {
@@ -42,22 +50,44 @@ class AndroidKeyStoreTokenStorage(
         }
         val stored = prefs.getString(key, null)
         if (stored == null || !stored.startsWith(PREFIX_ENC)) {
+            if (stored != null) {
+                // Reject and purge unencrypted legacy/corrupted values rather than returning plaintext.
+                prefs.edit().remove(key).apply()
+            }
             memoryCache[key] = NULL_SENTINEL
             return null
         }
         val decrypted = decrypt(stored.removePrefix(PREFIX_ENC))
-        memoryCache[key] = decrypted ?: NULL_SENTINEL
+        if (decrypted == null) {
+            // KeyStore key invalidated or ciphertext corrupted: purge unreadable value and fail closed.
+            lastStorageFailure = "Unable to decrypt stored credential for $key; re-authentication required."
+            prefs.edit().remove(key).apply()
+            memoryCache[key] = NULL_SENTINEL
+            return null
+        }
+        memoryCache[key] = decrypted
         return decrypted
     }
 
     override fun putString(key: String, value: String?) {
+        tryPutString(key, value)
+    }
+
+    override fun tryPutString(key: String, value: String?): Boolean {
         if (value == null) {
             remove(key)
-            return
+            return true
         }
-        val encrypted = encrypt(value) ?: return
+        val encrypted = encrypt(value)
+        if (encrypted == null) {
+            lastStorageFailure = "AndroidKeyStore encryption unavailable; value for $key was not stored."
+            memoryCache.remove(key)
+            return false
+        }
+        lastStorageFailure = null
         memoryCache[key] = value
         prefs.edit().putString(key, PREFIX_ENC + encrypted).apply()
+        return true
     }
 
     override fun remove(key: String) {
@@ -136,19 +166,29 @@ class AndroidKeyStoreTokenStorage(
 class AuthSessionStore(
     private val keyValueStore: SecureKeyValueStore,
 ) {
+    @Volatile
+    var lastPersistenceError: String? = null
+        private set
+
     fun readSession(): AuthUserSession? {
         return AuthUserSession.fromJsonString(keyValueStore.getString(KEY_SESSION_JSON))
     }
 
-    fun saveSession(session: AuthUserSession) {
-        keyValueStore.putString(KEY_SESSION_JSON, session.toJsonString())
-        keyValueStore.putString(KEY_EXPIRED_FLAG, "false")
+    fun saveSession(session: AuthUserSession): Boolean {
+        val stored = keyValueStore.tryPutString(KEY_SESSION_JSON, session.toJsonString())
+        if (!stored) {
+            lastPersistenceError = "Failed to encrypt session token for secure storage."
+            return false
+        }
+        lastPersistenceError = null
+        keyValueStore.tryPutString(KEY_EXPIRED_FLAG, "false")
         keyValueStore.remove(KEY_LAST_ERROR)
+        return true
     }
 
     fun markSessionExpired(reason: String) {
-        keyValueStore.putString(KEY_EXPIRED_FLAG, "true")
-        keyValueStore.putString(KEY_LAST_ERROR, reason)
+        keyValueStore.tryPutString(KEY_EXPIRED_FLAG, "true")
+        keyValueStore.tryPutString(KEY_LAST_ERROR, reason)
     }
 
     fun isSessionMarkedExpired(): Boolean {
@@ -156,10 +196,12 @@ class AuthSessionStore(
     }
 
     fun readLastError(): String? {
-        return keyValueStore.getString(KEY_LAST_ERROR)?.takeIf { it.isNotBlank() }
+        return lastPersistenceError
+            ?: keyValueStore.getString(KEY_LAST_ERROR)?.takeIf { it.isNotBlank() }
     }
 
     fun clearSession() {
+        lastPersistenceError = null
         keyValueStore.remove(KEY_SESSION_JSON)
         keyValueStore.remove(KEY_EXPIRED_FLAG)
         keyValueStore.remove(KEY_LAST_ERROR)

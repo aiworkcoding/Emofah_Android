@@ -276,6 +276,11 @@ class SharedTransactionSyncRepository(
                 "This transaction is already classified (${event.classificationStatus})."
             )
         }
+        if (!MpesaInflowAttributionPolicy.isRevenueEligibleTransaction(event)) {
+            return@withContext SharedClassificationOutcome.Rejected(
+                "Only incoming customer payments can be linked to a product sale (${event.direction} transactions must be reviewed or marked non-business)."
+            )
+        }
 
         val idemKey = "cls-prod-${event.eventId}-${UUID.randomUUID()}"
         val actorId = identityProvider.getActorId()
@@ -381,6 +386,11 @@ class SharedTransactionSyncRepository(
         if (!BusinessBalanceCalculator.canClassify(event)) {
             return@withContext SharedClassificationOutcome.Rejected(
                 "This transaction is already classified (${event.classificationStatus})."
+            )
+        }
+        if (!MpesaInflowAttributionPolicy.isRevenueEligibleTransaction(event)) {
+            return@withContext SharedClassificationOutcome.Rejected(
+                "Only incoming customer payments can be linked to service revenue (${event.direction} transactions must be reviewed or marked non-business)."
             )
         }
 

@@ -13,6 +13,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.UUID
 
 sealed class MpesaCaptureOutcome {
@@ -78,10 +82,11 @@ class MpesaMonitoringRepository(
                 }
 
                 val now = clockEpochMs()
+                val txTimestampEpochMs = parseOccurredTextEpochMs(parsed.occurredText) ?: now
                 val eventId = "fin-mpesa-${parsed.transactionCode.lowercase()}"
                 val idempotencyKey = "idem-mpesa-${parsed.transactionCode.uppercase()}"
                 val source = if (allowManualPasteOverride) "MPESA_PASTE" else "MPESA_SMS"
-                val occurredAtIso = SaleTransactionRepository.formatIsoUtc(now)
+                val occurredAtIso = SaleTransactionRepository.formatIsoUtc(txTimestampEpochMs)
 
                 val warningsArray = JSONArray().apply {
                     parsed.validationWarnings.forEach { put(it) }
@@ -98,6 +103,7 @@ class MpesaMonitoringRepository(
                     put("transaction_cost", parsed.transactionCost ?: JSONObject.NULL)
                     put("new_balance", parsed.newBalance ?: JSONObject.NULL)
                     put("occurred_text", parsed.occurredText ?: JSONObject.NULL)
+                    put("captured_at_epoch_ms", now)
                     put("parse_status", parsed.parseStatus.name)
                     put("validation_warnings", warningsArray)
                     put("classification_authority", "DESKTOP_MANAGED")
@@ -147,7 +153,7 @@ class MpesaMonitoringRepository(
                     classificationConfidence = parsed.confidence,
                     reviewStatus = reviewStatus,
                     syncStatus = SyncState.LOCAL_PENDING,
-                    eventTimestampEpochMs = now,
+                    eventTimestampEpochMs = txTimestampEpochMs,
                     classificationStatus = "PENDING_CLASSIFICATION",
                     excludesFromBalance = false,
                 )
@@ -312,4 +318,32 @@ class MpesaMonitoringRepository(
             onOfflineEventQueued()
             ManualFinancialOutcome.SavedLocally(entity)
         }
+
+    companion object {
+        private val EAST_AFRICA_ZONE: ZoneId = ZoneId.of("Africa/Nairobi")
+        private val OCCURRED_PATTERNS = listOf(
+            DateTimeFormatter.ofPattern("d/M/yy 'at' h:mm a", Locale.US),
+            DateTimeFormatter.ofPattern("d/M/yyyy 'at' h:mm a", Locale.US),
+            DateTimeFormatter.ofPattern("d/M/yy 'at' h:mma", Locale.US),
+            DateTimeFormatter.ofPattern("d/M/yyyy 'at' h:mma", Locale.US),
+            DateTimeFormatter.ofPattern("d/M/yy 'at' H:mm", Locale.US),
+            DateTimeFormatter.ofPattern("d/M/yyyy 'at' H:mm", Locale.US),
+        )
+
+        fun parseOccurredTextEpochMs(occurredText: String?): Long? {
+            val clean = occurredText?.trim()?.replace(Regex("\\s+"), " ")
+                ?.takeIf { it.isNotBlank() } ?: return null
+            val normalized = clean.replace(Regex("(?i)(am|pm)$")) { it.value.uppercase(Locale.US) }
+            for (formatter in OCCURRED_PATTERNS) {
+                val parsed = runCatching {
+                    LocalDateTime.parse(normalized, formatter)
+                        .atZone(EAST_AFRICA_ZONE)
+                        .toInstant()
+                        .toEpochMilli()
+                }.getOrNull()
+                if (parsed != null) return parsed
+            }
+            return null
+        }
+    }
 }

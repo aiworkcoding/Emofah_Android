@@ -140,8 +140,37 @@ export function normalizeDirection(raw: string | null | undefined): TransactionD
   return 'INFLOW';
 }
 
+const NON_REVENUE_CHANNELS = new Set([
+  'DEPOSIT',
+  'CASH_DEPOSIT',
+  'REVERSAL',
+  'WITHDRAW_AGENT',
+  'AGENT_WITHDRAWAL',
+  'PAYBILL',
+  'BUY_GOODS_TILL',
+  'SEND_MONEY',
+  'AIRTIME_BUNDLE',
+  'FULIZA_REPAYMENT',
+]);
+
 export function canClassifyTransaction(tx: Pick<SharedFinancialTransaction, 'classificationStatus' | 'excludesFromBalance'>): boolean {
   return normalizeClassificationStatus(tx.classificationStatus, tx.excludesFromBalance) === 'PENDING_CLASSIFICATION';
+}
+
+export function canClassifyAsRevenue(
+  tx: Pick<SharedFinancialTransaction, 'classificationStatus' | 'excludesFromBalance' | 'direction' | 'channel'>
+): boolean {
+  if (!canClassifyTransaction(tx)) return false;
+  if (normalizeDirection(tx.direction) !== 'INFLOW') return false;
+  const normalizedChannel = (tx.channel || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (normalizedChannel && NON_REVENUE_CHANNELS.has(normalizedChannel)) {
+    return false;
+  }
+  return true;
 }
 
 export function computeTransactionBusinessContribution(tx: SharedFinancialTransaction): number {

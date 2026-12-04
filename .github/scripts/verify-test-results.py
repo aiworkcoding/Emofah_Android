@@ -2,9 +2,9 @@
 """Validates Gradle JUnit XML test reports and summarizes suite/case counts.
 
 Exit codes:
-  0 - Valid test reports found, total_tests > 0, failures == 0, errors == 0.
+  0 - Valid test reports found, non-skipped tests executed/passed > 0, failures == 0, errors == 0.
   1 - Test execution failure (one or more tests failed or errored).
-  2 - Missing directory, non-directory path, empty report set, or zero tests executed.
+  2 - Missing directory, non-directory path, empty report set, zero tests executed, or all tests skipped.
   3 - Malformed XML or invalid JUnit XML structure.
 """
 
@@ -315,9 +315,10 @@ def verify_directories(
             print(f"ERROR: [TEST_REPORT_ERROR] No Gradle JUnit XML reports (TEST-*.xml) found in: {ed}", file=sys.stderr)
         return EXIT_MISSING_OR_EMPTY
 
-    if total_suites == 0 or total_tests == 0:
+    if total_suites == 0 or total_tests == 0 or (total_passed == 0 and total_failures == 0 and total_errors == 0):
         print(
-            f"ERROR: [TEST_REPORT_ERROR] Zero unit tests recorded across {total_suites} suite(s).",
+            f"ERROR: [TEST_REPORT_ERROR] Zero executed unit tests passed "
+            f"(tests={total_tests}, skipped={total_skipped}) across {total_suites} suite(s).",
             file=sys.stderr,
         )
         return EXIT_MISSING_OR_EMPTY

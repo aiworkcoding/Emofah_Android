@@ -29,6 +29,34 @@ data class MpesaInflowLinkRecord(
  */
 object MpesaInflowAttributionPolicy {
 
+    private val NON_REVENUE_INFLOW_CHANNELS = setOf(
+        "DEPOSIT",
+        "CASH_DEPOSIT",
+        "REVERSAL",
+        "WITHDRAW_AGENT",
+        "PAYBILL",
+        "BUY_GOODS_TILL",
+        "SEND_MONEY",
+        "AIRTIME_BUNDLE",
+        "FULIZA_REPAYMENT",
+    )
+
+    fun extractChannel(event: PendingFinancialEventEntity): String? {
+        val raw = event.parsedJson ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            obj.optString("channel", "").takeIf { it.isNotBlank() && it != "null" }
+                ?: obj.optString("event_type", "").takeIf { it.isNotBlank() && it != "null" }
+        }.getOrNull()
+    }
+
+    fun isRevenueEligibleTransaction(event: PendingFinancialEventEntity): Boolean {
+        if (!event.direction.equals("INFLOW", ignoreCase = true)) return false
+        val channel = extractChannel(event)?.trim()?.uppercase()
+        if (channel != null && channel in NON_REVENUE_INFLOW_CHANNELS) return false
+        return true
+    }
+
     fun isMpesaInflowEvent(event: PendingFinancialEventEntity): Boolean {
         if (!event.direction.equals("INFLOW", ignoreCase = true)) return false
         return event.source == "MPESA_SMS" || event.source == "MPESA_PASTE"

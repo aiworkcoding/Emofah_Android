@@ -134,7 +134,7 @@ jobs:
           echo "FAILURE_CATEGORY=GRADLE_WRAPPER_FAILURE" >> "$GITHUB_ENV"
 
           for f in gradlew gradle/wrapper/gradle-wrapper.jar gradle/wrapper/gradle-wrapper.properties settings.gradle.kts build.gradle.kts app/build.gradle.kts app/src/main/AndroidManifest.xml \
-            ../.github/scripts/gradle-with-retry.sh ../.github/scripts/install-sdk.sh ../.github/scripts/verify-apk.sh ../.github/scripts/verify-aab.sh ../.github/scripts/verify-release-signing-preflight.sh ../.github/scripts/verify-test-results.py; do
+            ../.github/scripts/gradle-with-retry.sh ../.github/scripts/install-sdk.sh ../.github/scripts/verify-apk.sh ../.github/scripts/verify-aab.sh ../.github/scripts/verify-release-signing-preflight.sh ../.github/scripts/verify-test-results.py ../.github/scripts/test-stage9-pipeline.py; do
             if [ ! -f "$f" ]; then
               echo "ERROR: [GRADLE_WRAPPER_FAILURE] Required file missing: $f"
               exit 1
@@ -151,6 +151,7 @@ jobs:
             exit 1
           fi
           chmod +x gradlew ../.github/scripts/*.sh ../.github/scripts/*.py
+          python3 ../.github/scripts/test-stage9-pipeline.py
 
           WRAPPER_OUT=$(./gradlew --version --no-daemon --console=plain)
           echo "$WRAPPER_OUT"

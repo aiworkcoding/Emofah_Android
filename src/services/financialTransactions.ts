@@ -6,9 +6,9 @@ import {
   type ClassificationHistoryEntry,
   type RecentSaleOption,
   type SharedFinancialTransaction,
-} from './financialBalance';
+} from './financialBalance.ts';
 
-import { supabaseConfig } from './supabaseConfig';
+import { supabaseConfig } from './supabaseConfig.ts';
 
 const SUPABASE_URL = supabaseConfig.getUrl();
 
@@ -78,8 +78,27 @@ export interface SharedTransactionsSnapshot {
   recentSales: RecentSaleOption[];
   history: ClassificationHistoryEntry[];
   summary: BusinessBalanceSummary;
+  serverSummary?: BusinessBalanceSummary;
   rpcDeployed: boolean;
   warning?: string;
+}
+
+function parseServerBalanceSummary(raw: unknown): BusinessBalanceSummary | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const businessBalance = toNumberOrNull(obj.business_balance);
+  if (businessBalance === null) return undefined;
+  return {
+    businessBalance,
+    businessProductNet: toNumberOrNull(obj.business_product_net) ?? 0,
+    businessProductCount: toNumberOrNull(obj.business_product_count) ?? 0,
+    businessServiceNet: toNumberOrNull(obj.business_service_net) ?? 0,
+    businessServiceCount: toNumberOrNull(obj.business_service_count) ?? 0,
+    pendingCount: toNumberOrNull(obj.pending_count) ?? 0,
+    pendingExcludedAmount: toNumberOrNull(obj.pending_excluded_amount) ?? 0,
+    nonBusinessCount: toNumberOrNull(obj.non_business_count) ?? 0,
+    nonBusinessExcludedAmount: toNumberOrNull(obj.non_business_excluded_amount) ?? 0,
+  };
 }
 
 export interface ClassificationActionResult {
@@ -144,11 +163,14 @@ export async function fetchSharedTransactions(
       createdAt: String(h.created_at || ''),
     }));
 
+    const parsedServerSummary = parseServerBalanceSummary(data.summary);
+
     return {
       transactions,
       recentSales,
       history,
-      summary: computeBusinessBalanceSummary(transactions),
+      summary: parsedServerSummary ?? computeBusinessBalanceSummary(transactions),
+      serverSummary: parsedServerSummary,
       rpcDeployed: true,
     };
   }
@@ -535,103 +557,90 @@ export async function captureFinancialTransaction(params: {
   actorId?: string;
   deviceId?: string;
   notes?: string | null;
+  clientEventId?: string;
+  idempotencyKey?: string;
 }): Promise<SharedFinancialTransaction> {
   const clientEventId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    params.clientEventId ||
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
-      : `ev-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      : `ev-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`);
 
   const direction = params.direction || 'INFLOW';
   const occurredAt = new Date().toISOString();
   const refCode =
-    params.referenceCode ||
+    params.referenceCode?.trim() ||
     `QG${Math.random().toString(36).substring(2, 6).toUpperCase()}${Math.floor(
       1000 + Math.random() * 9000
     )}`;
+  const idempotencyKey =
+    params.idempotencyKey?.trim() ||
+    (params.referenceCode?.trim()
+      ? `cap-ref-${params.referenceCode.trim().toUpperCase()}`
+      : `cap-${clientEventId}`);
+  const channel = params.channel || (direction === 'INFLOW' ? 'Received Money' : 'Paybill');
+  const counterparty = params.counterparty || (direction === 'INFLOW' ? 'Customer' : 'Vendor');
+  const occurredText = new Date().toLocaleTimeString();
+  const rawEvidence = params.rawEvidence || `${refCode} Confirmed. Ksh${params.amount} received.`;
+  const source = params.source || 'ANDROID_CAPTURE';
+  const actorId = params.actorId || 'counter_agent';
+  const deviceId = params.deviceId || 'android-pos-1';
+  const notes = params.notes || 'Automatically recorded awaiting classification';
 
-  try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/record_android_financial_event`, {
-      method: 'POST',
-      headers: supabaseHeaders(),
-      body: JSON.stringify({
-        p_client_event_id: clientEventId,
-        p_idempotency_key: `cap-${clientEventId}`,
-        p_event_type: 'MPESA_SMS_EVENT',
-        p_direction: direction,
-        p_amount: params.amount,
-        p_currency: 'KES',
-        p_reference_code: refCode,
-        p_channel: params.channel || (direction === 'INFLOW' ? 'Received Money' : 'Paybill'),
-        p_counterparty: params.counterparty || (direction === 'INFLOW' ? 'Customer' : 'Vendor'),
-        p_counterparty_account: params.counterpartyAccount ?? null,
-        p_transaction_cost: params.transactionCost ?? null,
-        p_new_balance: params.newBalance ?? null,
-        p_occurred_text: new Date().toLocaleTimeString(),
-        p_raw_evidence: params.rawEvidence || `${refCode} Confirmed. Ksh${params.amount} received.`,
-        p_parse_status: 'PARSED',
-        p_source: params.source || 'ANDROID_CAPTURE',
-        p_actor_id: params.actorId || 'counter_agent',
-        p_device_id: params.deviceId || 'android-pos-1',
-        p_notes: params.notes || 'Automatically recorded awaiting classification',
-        p_occurred_at: occurredAt,
-      }),
-    });
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/record_android_financial_event`, {
+    method: 'POST',
+    headers: supabaseHeaders(),
+    body: JSON.stringify({
+      p_client_event_id: clientEventId,
+      p_idempotency_key: idempotencyKey,
+      p_event_type: 'MPESA_SMS_EVENT',
+      p_direction: direction,
+      p_amount: params.amount,
+      p_currency: 'KES',
+      p_reference_code: refCode,
+      p_channel: channel,
+      p_counterparty: counterparty,
+      p_counterparty_account: params.counterpartyAccount ?? null,
+      p_transaction_cost: params.transactionCost ?? null,
+      p_new_balance: params.newBalance ?? null,
+      p_occurred_text: occurredText,
+      p_raw_evidence: rawEvidence,
+      p_parse_status: 'PARSED',
+      p_source: source,
+      p_actor_id: actorId,
+      p_device_id: deviceId,
+      p_notes: notes,
+      p_occurred_at: occurredAt,
+    }),
+  });
 
-    if (res.ok) {
-      const data = await res.json();
-      const serverEventId = String(data.server_event_id || clientEventId);
-      return {
-        id: serverEventId,
-        clientEventId,
-        eventType: 'MPESA_SMS_EVENT',
-        direction,
-        amount: params.amount,
-        currency: 'KES',
-        classificationStatus: 'PENDING_CLASSIFICATION',
-        referenceCode: refCode,
-        channel: params.channel || (direction === 'INFLOW' ? 'Received Money' : 'Paybill'),
-        counterparty: params.counterparty || (direction === 'INFLOW' ? 'Customer' : 'Vendor'),
-        counterpartyAccount: params.counterpartyAccount ?? null,
-        transactionCost: params.transactionCost ?? null,
-        newBalance: params.newBalance ?? null,
-        occurredText: new Date().toLocaleTimeString(),
-        rawEvidence: params.rawEvidence || `${refCode} Confirmed. Ksh${params.amount} received.`,
-        parseStatus: 'PARSED',
-        source: params.source || 'ANDROID_CAPTURE',
-        actorId: params.actorId || 'counter_agent',
-        deviceId: params.deviceId || 'android-pos-1',
-        notes: params.notes || 'Automatically recorded awaiting classification',
-        occurredAt,
-        createdAt: occurredAt,
-        updatedAt: null,
-        linkedSaleId: null,
-        linkedClientSaleId: null,
-        linkedServiceId: null,
-        linkedClientServiceId: null,
-        linkedProductId: null,
-        linkedProductName: null,
-        linkedQuantity: null,
-        classificationNote: null,
-        classifiedAt: null,
-        classifiedBy: null,
-        classifiedDevice: null,
-        excludesFromBalance: false,
-        serviceUnitPrice: null,
-        serviceDiscountAmount: null,
-        serviceTotalRevenue: null,
-        serviceType: null,
-        serviceLabel: null,
-        saleTotalPrice: null,
-        saleQtySold: null,
-      };
+  const rawText = await res.text();
+  if (!res.ok) {
+    let errMsg = `Failed to persist transaction (HTTP ${res.status}).`;
+    try {
+      const errJson = JSON.parse(rawText) as Record<string, unknown>;
+      if (errJson?.message) errMsg = String(errJson.message);
+    } catch {
+      if (rawText.trim()) errMsg = rawText.trim();
     }
-  } catch {
-    // Fall through to client fallback return
+    throw new Error(errMsg);
   }
 
-  // Fallback return if RPC offline or table unmigrated
+  let data: Record<string, unknown> = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+  } catch {
+    throw new Error('Invalid JSON returned by record_android_financial_event.');
+  }
+
+  const rpcStatus = String(data.status || 'COMMITTED').toUpperCase();
+  if (rpcStatus === 'REJECTED' || rpcStatus === 'UNAUTHORIZED_ROLE' || rpcStatus === 'INVALID_INPUT') {
+    throw new Error(String(data.message || `Transaction capture rejected (${rpcStatus}).`));
+  }
+
+  const serverEventId = String(data.server_event_id || data.id || clientEventId);
   return {
-    id: clientEventId,
+    id: serverEventId,
     clientEventId,
     eventType: 'MPESA_SMS_EVENT',
     direction,
@@ -639,18 +648,18 @@ export async function captureFinancialTransaction(params: {
     currency: 'KES',
     classificationStatus: 'PENDING_CLASSIFICATION',
     referenceCode: refCode,
-    channel: params.channel || (direction === 'INFLOW' ? 'Received Money' : 'Paybill'),
-    counterparty: params.counterparty || (direction === 'INFLOW' ? 'Customer' : 'Vendor'),
+    channel,
+    counterparty,
     counterpartyAccount: params.counterpartyAccount ?? null,
     transactionCost: params.transactionCost ?? null,
     newBalance: params.newBalance ?? null,
-    occurredText: new Date().toLocaleTimeString(),
-    rawEvidence: params.rawEvidence || `${refCode} Confirmed. Ksh${params.amount} received.`,
+    occurredText,
+    rawEvidence,
     parseStatus: 'PARSED',
-    source: params.source || 'ANDROID_CAPTURE',
-    actorId: params.actorId || 'counter_agent',
-    deviceId: params.deviceId || 'android-pos-1',
-    notes: params.notes || 'Automatically recorded awaiting classification',
+    source,
+    actorId,
+    deviceId,
+    notes,
     occurredAt,
     createdAt: occurredAt,
     updatedAt: null,

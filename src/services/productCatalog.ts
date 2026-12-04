@@ -61,7 +61,7 @@ export interface RecognitionIndexSnapshot {
   entries: RecognitionReferenceEntry[];
 }
 
-import { supabaseConfig } from './supabaseConfig';
+import { supabaseConfig } from './supabaseConfig.ts';
 
 function normalizeProductImageUrl(raw: string | null | undefined): string | null {
   return supabaseConfig.normalizeProductImageUrl(raw);
@@ -259,21 +259,36 @@ export async function fetchLiveSupabaseCatalog(): Promise<{
   error?: string;
 }> {
   try {
-    const url =
-      `${supabaseConfig.getUrl()}/rest/v1/products` +
-      `?select=id,name,qty,sell_price,buy_price,image_url,category,created_at,description,discount_price,is_featured` +
-      `&order=id.asc&limit=1000`;
+    const pageSize = 1000;
+    const maxPages = 20;
+    const allRows: SupabaseProductRow[] = [];
 
-    const res = await fetch(url, {
-      headers: supabaseConfig.getHeaders(),
-    });
+    for (let page = 0; page < maxPages; page += 1) {
+      const offset = page * pageSize;
+      const url =
+        `${supabaseConfig.getUrl()}/rest/v1/products` +
+        `?select=id,name,qty,sell_price,buy_price,image_url,category,created_at,description,discount_price,is_featured` +
+        `&order=id.asc&limit=${pageSize}&offset=${offset}`;
 
-    if (!res.ok) {
-      throw new Error(`Supabase HTTP ${res.status}`);
+      const res = await fetch(url, {
+        headers: supabaseConfig.getHeaders(),
+      });
+
+      if (!res.ok) {
+        throw new Error(`Supabase HTTP ${res.status}`);
+      }
+
+      const pageRows: SupabaseProductRow[] = await res.json();
+      if (!Array.isArray(pageRows)) {
+        throw new Error('Invalid products array returned by Supabase.');
+      }
+      allRows.push(...pageRows);
+      if (pageRows.length < pageSize) {
+        break;
+      }
     }
 
-    const rows: SupabaseProductRow[] = await res.json();
-    const products = rows.map(extractProductIdentity);
+    const products = allRows.map(extractProductIdentity);
     try {
       window.localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(products));
     } catch {

@@ -233,4 +233,33 @@ object BusinessBalanceCalculator {
             localWaitingUploadCount = localWaitingUploadCount,
         )
     }
+
+    fun resolveDisplayReport(
+        serverSummary: BusinessBalanceReport?,
+        localEvents: List<PendingFinancialEventEntity>,
+    ): BusinessBalanceReport {
+        val localReport = compute(localEvents)
+        if (serverSummary == null) return localReport
+
+        val unsyncedLocal = localEvents.filter { it.syncStatus != SyncState.SERVER_CONFIRMED }
+        if (unsyncedLocal.isEmpty()) {
+            return serverSummary.copy(localWaitingUploadCount = 0)
+        }
+        val unsyncedReport = compute(unsyncedLocal)
+        val mergedProductNet = round((serverSummary.businessProductNet + unsyncedReport.businessProductNet) * 100.0) / 100.0
+        val mergedServiceNet = round((serverSummary.businessServiceNet + unsyncedReport.businessServiceNet) * 100.0) / 100.0
+        val mergedTotal = round((mergedProductNet + mergedServiceNet) * 100.0) / 100.0
+        return BusinessBalanceReport(
+            businessBalance = mergedTotal,
+            businessProductNet = mergedProductNet,
+            businessProductCount = serverSummary.businessProductCount + unsyncedReport.businessProductCount,
+            businessServiceNet = mergedServiceNet,
+            businessServiceCount = serverSummary.businessServiceCount + unsyncedReport.businessServiceCount,
+            pendingCount = serverSummary.pendingCount + unsyncedReport.pendingCount,
+            pendingExcludedAmount = round((serverSummary.pendingExcludedAmount + unsyncedReport.pendingExcludedAmount) * 100.0) / 100.0,
+            nonBusinessCount = serverSummary.nonBusinessCount + unsyncedReport.nonBusinessCount,
+            nonBusinessExcludedAmount = round((serverSummary.nonBusinessExcludedAmount + unsyncedReport.nonBusinessExcludedAmount) * 100.0) / 100.0,
+            localWaitingUploadCount = unsyncedReport.localWaitingUploadCount,
+        )
+    }
 }

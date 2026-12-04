@@ -189,32 +189,60 @@ class SupabaseProductRepository(
         } else {
             "id,name,qty,sell_price,buy_price,image_url,category,created_at,description,discount_price,is_featured"
         }
-        val endpoint =
-            "${SupabaseConfig.url.trimEnd('/')}/rest/v1/products" +
-                "?select=$selectColumns&order=id.asc&limit=1000"
+        val pageSize = 1000
+        val maxPages = 20
+        val merged = JSONArray()
+        var offset = 0
+        var lastCode = 200
 
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            connectTimeout = 10_000
-            readTimeout = 12_000
-            setRequestProperty("apikey", SupabaseConfig.anonKey)
-            setRequestProperty("Authorization", "Bearer ${SupabaseConfig.bearerToken()}")
-            setRequestProperty("Accept", "application/json")
-        }
-        return try {
-            val code = conn.responseCode
-            if (code == 400 && includeExtendedColumns) {
-                // Schema without extended columns; caller will retry base select cleanly.
-                null
-            } else if (code in 200..299) {
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                ProductsFetchResult(code, body)
-            } else {
-                ProductsFetchResult(code, null)
+        for (page in 0 until maxPages) {
+            val endpoint =
+                "${SupabaseConfig.url.trimEnd('/')}/rest/v1/products" +
+                    "?select=$selectColumns&order=id.asc&limit=$pageSize&offset=$offset"
+
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("apikey", SupabaseConfig.anonKey)
+                setRequestProperty("Authorization", "Bearer ${SupabaseConfig.bearerToken()}")
+                setRequestProperty("Accept", "application/json")
             }
-        } finally {
-            conn.disconnect()
+            val pageResult = try {
+                val code = conn.responseCode
+                lastCode = code
+                if (code == 400 && includeExtendedColumns) {
+                    // Schema without extended columns; caller will retry base select cleanly.
+                    return null
+                } else if (code in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    ProductsFetchResult(code, body)
+                } else {
+                    ProductsFetchResult(code, null)
+                }
+            } finally {
+                conn.disconnect()
+            }
+
+            if (pageResult.httpCode !in 200..299 || pageResult.body == null) {
+                return if (page == 0) {
+                    pageResult
+                } else {
+                    ProductsFetchResult(lastCode, null)
+                }
+            }
+
+            val pageArray = JSONArray(pageResult.body)
+            for (i in 0 until pageArray.length()) {
+                merged.put(pageArray.get(i))
+            }
+            if (pageArray.length() < pageSize) {
+                break
+            }
+            offset += pageSize
         }
+
+        return ProductsFetchResult(lastCode, merged.toString())
     }
 
     private suspend fun prefetchAndIndexVisualFeatures(

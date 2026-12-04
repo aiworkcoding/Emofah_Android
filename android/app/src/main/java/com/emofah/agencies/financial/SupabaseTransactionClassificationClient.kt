@@ -14,6 +14,7 @@ sealed class SharedTransactionsFetchOutcome {
     data class Success(
         val transactions: List<RemoteFinancialTransaction>,
         val recentSales: List<RemoteRecentSale>,
+        val serverSummary: BusinessBalanceReport? = null,
     ) : SharedTransactionsFetchOutcome()
 
     data class Failure(val message: String, val isRpcMissing: Boolean = false) :
@@ -97,9 +98,12 @@ class SupabaseTransactionClassificationClient(
                     )
                 }
 
+                val serverSummary = parseSummaryReport(root.optJSONObject("summary"))
+
                 SharedTransactionsFetchOutcome.Success(
                     transactions = txs,
                     recentSales = recentSales,
+                    serverSummary = serverSummary,
                 )
             }.getOrElse { err ->
                 SharedTransactionsFetchOutcome.Failure(
@@ -375,6 +379,24 @@ class SupabaseTransactionClassificationClient(
                 saleTotalPrice = optDbl("sale_total_price"),
                 serviceLabel = optStr("service_label") ?: optStr("linked_service_label"),
             )
+        }
+
+        fun parseSummaryReport(summaryObj: JSONObject?): BusinessBalanceReport? {
+            if (summaryObj == null || !summaryObj.has("business_balance")) return null
+            return runCatching {
+                BusinessBalanceReport(
+                    businessBalance = summaryObj.optDouble("business_balance", 0.0),
+                    businessProductNet = summaryObj.optDouble("business_product_net", 0.0),
+                    businessProductCount = summaryObj.optInt("business_product_count", 0),
+                    businessServiceNet = summaryObj.optDouble("business_service_net", 0.0),
+                    businessServiceCount = summaryObj.optInt("business_service_count", 0),
+                    pendingCount = summaryObj.optInt("pending_count", 0),
+                    pendingExcludedAmount = summaryObj.optDouble("pending_excluded_amount", 0.0),
+                    nonBusinessCount = summaryObj.optInt("non_business_count", 0),
+                    nonBusinessExcludedAmount = summaryObj.optDouble("non_business_excluded_amount", 0.0),
+                    localWaitingUploadCount = 0,
+                )
+            }.getOrNull()
         }
     }
 }

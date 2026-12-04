@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  canClassifyAsRevenue,
   canClassifyTransaction,
   computeTransactionBusinessContribution,
   formatKes,
@@ -154,6 +155,9 @@ export function TransactionsView({
   const [nonBizReason, setNonBizReason] = useState<string>('Personal / non-business transfer');
 
   const openModal = (tx: SharedFinancialTransaction, mode: ClassificationModalMode) => {
+    if ((mode === 'product' || mode === 'service') && !canClassifyAsRevenue(tx)) {
+      return;
+    }
     setModalTarget({ tx, mode });
     setProductLinkMode('new_sale');
     setProductQty('1');
@@ -659,25 +663,33 @@ export function TransactionsView({
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {isPending ? (
                         <>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => openModal(tx, 'product')}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#14558a] hover:bg-[#103c60] dark:bg-[#43b1d4] dark:hover:bg-[#348fc2] text-white dark:text-[#060d18] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
-                          >
-                            <Package className="w-3.5 h-3.5" />
-                            <span>Link Product</span>
-                          </button>
+                          {canClassifyAsRevenue(tx) ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openModal(tx, 'product')}
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#14558a] hover:bg-[#103c60] dark:bg-[#43b1d4] dark:hover:bg-[#348fc2] text-white dark:text-[#060d18] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                              >
+                                <Package className="w-3.5 h-3.5" />
+                                <span>Link Product</span>
+                              </button>
 
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => openModal(tx, 'service')}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#103c60]/18 dark:border-[#43b1d4]/28 text-[#103c60] dark:text-[#f1f5f9] hover:bg-[#103c60]/5 dark:hover:bg-[#43b1d4]/10 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
-                          >
-                            <Briefcase className="w-3.5 h-3.5" />
-                            <span>Link Service</span>
-                          </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openModal(tx, 'service')}
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#103c60]/18 dark:border-[#43b1d4]/28 text-[#103c60] dark:text-[#f1f5f9] hover:bg-[#103c60]/5 dark:hover:bg-[#43b1d4]/10 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                              >
+                                <Briefcase className="w-3.5 h-3.5" />
+                                <span>Link Service</span>
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-[11px] font-medium text-[#64748b] dark:text-[#94a3b8] px-2">
+                              Non-revenue transfer/outflow
+                            </span>
+                          )}
 
                           <button
                             type="button"

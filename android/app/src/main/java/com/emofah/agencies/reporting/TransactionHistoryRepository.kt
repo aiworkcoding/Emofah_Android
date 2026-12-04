@@ -45,7 +45,7 @@ class TransactionHistoryRepository(context: Context) {
 
         try {
             // 2. Sync queue events (purchases, service ops, orders, stock movements, financial events)
-            val events = syncDao.getAllEvents()
+            val events = syncDao.getAllEventsSnapshot()
             for (evt in events) {
                 val tType = when (evt.eventType) {
                     "SALE", "SALE_REVERSAL" -> UnifiedTransactionType.SALE
@@ -64,8 +64,8 @@ class TransactionHistoryRepository(context: Context) {
                         id = "sync_${evt.eventId}",
                         type = tType,
                         title = "${evt.eventType.replace('_', ' ')} (${evt.status})",
-                        subtitle = "Queue ID: ${evt.eventId} (Attempts: ${evt.attempts})",
-                        timestamp = evt.createdAtMs,
+                        subtitle = "Queue ID: ${evt.eventId} (Attempts: ${evt.retryCount})",
+                        timestamp = evt.createdAtEpochMs,
                         amount = 0.0, // default if payload doesn't specify
                         paymentMethod = "System",
                         syncStatus = evt.status,

@@ -16,8 +16,7 @@ import kotlinx.coroutines.launch
 /**
  * Stage 5.2 – 5.5 — Consent-gated Android SMS BroadcastReceiver for M-Pesa notifications.
  * Exits immediately without inspecting messages unless the user has granted explicit monitoring consent.
- * Immediately persists captured events locally + attempts Supabase upload as PENDING_CLASSIFICATION
- * before notifying the user.
+ * Persists captured events locally in Room, notifies the user, and schedules immediate WorkManager upload.
  */
 class MpesaSmsReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
@@ -47,22 +46,13 @@ class MpesaSmsReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val database = EmofahDatabase.getInstance(appContext)
-                val connectivity = AndroidConnectivityChecker(appContext)
                 val identity = DeviceIdentityProvider(appContext)
+                var queuedAnyCapture = false
                 val repo = MpesaMonitoringRepository(
                     database = database,
                     monitoringPrefs = prefs,
                     onOfflineEventQueued = {
-                        SyncScheduler.enqueueImmediateSync(appContext)
-                    },
-                )
-                val sharedSyncRepo = SharedTransactionSyncRepository(
-                    database = database,
-                    identityProvider = identity,
-                    connectivityChecker = connectivity,
-                    attributionStore = MpesaInflowAttributionStore(appContext),
-                    onOfflineEventQueued = {
-                        SyncScheduler.enqueueImmediateSync(appContext)
+                        queuedAnyCapture = true
                     },
                 )
                 for ((sender, bodyBuilder) in groupedBySender) {
@@ -75,12 +65,15 @@ class MpesaSmsReceiver : BroadcastReceiver() {
                         allowManualPasteOverride = false,
                     )
                     if (outcome is MpesaCaptureOutcome.Captured) {
-                        sharedSyncRepo.uploadCapturedEventImmediately(outcome.event.eventId)
+                        queuedAnyCapture = true
                         EmofahNotificationManager.notifyTransactionPendingClassification(
                             context = appContext,
                             event = outcome.event,
                         )
                     }
+                }
+                if (queuedAnyCapture) {
+                    SyncScheduler.enqueueImmediateSync(appContext)
                 }
             } finally {
                 pendingResult.finish()

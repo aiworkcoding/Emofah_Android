@@ -1,5 +1,5 @@
 import { ArrowDownLeft, ArrowUpRight, BellRing, Briefcase, Package, Ban } from 'lucide-react';
-import { formatKes, type SharedFinancialTransaction } from '../services/financialBalance';
+import { canClassifyAsRevenue, formatKes, type SharedFinancialTransaction } from '../services/financialBalance';
 
 interface PendingTransactionBannerProps {
   pendingTransactions: SharedFinancialTransaction[];
@@ -30,6 +30,7 @@ export function PendingTransactionBanner({
 
   const latest = pendingTransactions[0];
   const isInflow = latest.direction === 'INFLOW';
+  const revenueEligible = canClassifyAsRevenue(latest);
   const directionLabel =
     latest.direction === 'INFLOW'
       ? 'Money Received'
@@ -99,23 +100,31 @@ export function PendingTransactionBanner({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onQuickAction(latest, 'product')}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#14558a] hover:bg-[#103c60] dark:bg-[#43b1d4] dark:hover:bg-[#348fc2] text-white dark:text-[#060d18] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#43b1d4]"
-          >
-            <Package className="w-3.5 h-3.5" />
-            <span>Link Product</span>
-          </button>
+          {revenueEligible ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onQuickAction(latest, 'product')}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#14558a] hover:bg-[#103c60] dark:bg-[#43b1d4] dark:hover:bg-[#348fc2] text-white dark:text-[#060d18] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#43b1d4]"
+              >
+                <Package className="w-3.5 h-3.5" />
+                <span>Link Product</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onQuickAction(latest, 'service')}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#103c60]/18 dark:border-[#43b1d4]/28 text-[#103c60] dark:text-[#f1f5f9] hover:bg-[#103c60]/5 dark:hover:bg-[#43b1d4]/10 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#43b1d4]"
-          >
-            <Briefcase className="w-3.5 h-3.5" />
-            <span>Link Service</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => onQuickAction(latest, 'service')}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#103c60]/18 dark:border-[#43b1d4]/28 text-[#103c60] dark:text-[#f1f5f9] hover:bg-[#103c60]/5 dark:hover:bg-[#43b1d4]/10 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#43b1d4]"
+              >
+                <Briefcase className="w-3.5 h-3.5" />
+                <span>Link Service</span>
+              </button>
+            </>
+          ) : (
+            <span className="text-xs text-[#64748b] dark:text-[#94a3b8] px-2">
+              Outflow / deposit / reversal
+            </span>
+          )}
 
           <button
             type="button"

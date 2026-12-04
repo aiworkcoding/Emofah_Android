@@ -6,6 +6,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.emofah.agencies.EmofahApplication
 import com.emofah.agencies.audit.AuditSyncRepository
+import com.emofah.agencies.auth.AuthActionOutcome
 import com.emofah.agencies.data.catalog.CatalogueDeltaCalculator
 import com.emofah.agencies.data.catalog.SupabaseProductRepository
 import com.emofah.agencies.data.local.EmofahDatabase
@@ -65,7 +66,28 @@ class EmofahSyncWorker(
         val database = EmofahDatabase.getInstance(applicationContext)
         val connectivity = AndroidConnectivityChecker(applicationContext)
         val authRepo = (applicationContext as? EmofahApplication)?.authSessionRepository
-        authRepo?.ensureFreshSessionIfOnline()
+        val refreshOutcome = authRepo?.ensureFreshSessionIfOnline()
+        if (refreshOutcome is AuthActionOutcome.Rejected && refreshOutcome.sessionExpired) {
+            val authHoldSummary = SyncPassSummary(
+                attemptedCount = 0,
+                syncedCount = 0,
+                retryableCount = 0,
+                conflictCount = 0,
+                authBlockedCount = 1,
+                deferredCount = 0,
+                skippedOffline = false,
+            )
+            SyncTelemetryStore(applicationContext).recordAttempt(System.currentTimeMillis(), authHoldSummary)
+            EmofahNotificationManager.notifySyncAttentionIfNeeded(applicationContext, authHoldSummary)
+            return Result.failure(
+                workDataOf(
+                    "synced_count" to 0,
+                    "retryable_count" to 0,
+                    "conflict_count" to 0,
+                    "auth_blocked_count" to 1,
+                )
+            )
+        }
 
         val orderRepository = SupabaseOrderRepository(applicationContext, connectivity)
         val processor = SyncQueueProcessor(

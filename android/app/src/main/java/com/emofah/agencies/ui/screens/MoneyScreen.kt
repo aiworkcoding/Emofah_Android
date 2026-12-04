@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import com.emofah.agencies.data.local.entities.PendingFinancialEventEntity
 import com.emofah.agencies.data.local.entities.SyncState
 import com.emofah.agencies.financial.BusinessBalanceCalculator
+import com.emofah.agencies.financial.BusinessBalanceReport
 import com.emofah.agencies.financial.ClassificationState
 import com.emofah.agencies.financial.FinancialEventDraft
 import com.emofah.agencies.financial.FinancialEventType
@@ -102,6 +103,7 @@ fun MoneyScreen(
     onOpenReceiptScanner: () -> Unit = {},
     mpesaInflowLinks: Map<String, MpesaInflowLinkRecord> = emptyMap(),
     remoteRecentSales: List<RemoteRecentSale> = emptyList(),
+    serverBalanceReport: BusinessBalanceReport? = null,
     onUseMpesaForSale: (PendingFinancialEventEntity) -> Unit = {},
     onUseMpesaForService: (PendingFinancialEventEntity) -> Unit = {},
     onDismissMpesaInflow: (PendingFinancialEventEntity) -> Unit = {},
@@ -130,8 +132,8 @@ fun MoneyScreen(
     var removingBusinessTarget by remember { mutableStateOf<PendingFinancialEventEntity?>(null) }
     var removalReason by remember { mutableStateOf("Personal / non-business transaction") }
 
-    val balanceReport = remember(financialEvents) {
-        BusinessBalanceCalculator.compute(financialEvents)
+    val balanceReport = remember(serverBalanceReport, financialEvents) {
+        BusinessBalanceCalculator.resolveDisplayReport(serverBalanceReport, financialEvents)
     }
     val pendingSharedTransactions = remember(financialEvents, mpesaInflowLinks) {
         MpesaInflowAttributionPolicy.findPendingSharedTransactions(financialEvents, mpesaInflowLinks)
@@ -279,28 +281,37 @@ fun MoneyScreen(
                         color = colors.textPrimary,
                     )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Button(
-                            onClick = { linkingProductTarget = pendingEvt },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp),
+                    val revenueEligible = MpesaInflowAttributionPolicy.isRevenueEligibleTransaction(pendingEvt)
+                    if (revenueEligible) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text("Link Product", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Button(
+                                onClick = { linkingProductTarget = pendingEvt },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp),
+                            ) {
+                                Text("Link Product", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onUseMpesaForService(pendingEvt) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp),
+                            ) {
+                                Text("Link Service", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            }
                         }
-                        OutlinedButton(
-                            onClick = { onUseMpesaForService(pendingEvt) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp),
-                        ) {
-                            Text("Link Service", fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
+                    } else {
+                        Text(
+                            text = "Outflow, transfer, deposit, or reversal — cannot be linked as sale or service revenue.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textMuted,
+                        )
                     }
 
                     Row(
@@ -422,7 +433,7 @@ fun MoneyScreen(
                             tint = MaterialTheme.colorScheme.primary,
                         )
                         Text(
-                            text = "Privacy guarantee: Emofah only inspects incoming SMS from official M-Pesa sender IDs locally on this phone. Personal chats, OTPs, and promo messages are ignored.",
+                            text = "Privacy guarantee: Emofah inspects incoming SMS from official M-Pesa sender IDs on this phone (personal chats, OTPs, and promos are ignored locally). Parsed M-Pesa confirmation details and text are uploaded to your store ledger for accounting.",
                             style = MaterialTheme.typography.labelSmall,
                             color = colors.textMuted,
                         )
@@ -779,23 +790,35 @@ fun MoneyScreen(
                     }
 
                     if (isPendingClass) {
+                        val revenueEligible = MpesaInflowAttributionPolicy.isRevenueEligibleTransaction(evt)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            OutlinedButton(
-                                onClick = { linkingProductTarget = evt },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Product", maxLines = 1)
-                            }
-                            OutlinedButton(
-                                onClick = { onUseMpesaForService(evt) },
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                Text("Service", maxLines = 1)
+                            if (revenueEligible) {
+                                OutlinedButton(
+                                    onClick = { linkingProductTarget = evt },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Product", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onUseMpesaForService(evt) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Text("Service", maxLines = 1)
+                                }
+                            } else {
+                                Text(
+                                    text = "Non-revenue entry",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colors.textMuted,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .align(Alignment.CenterVertically),
+                                )
                             }
                             TextButton(
                                 onClick = {
