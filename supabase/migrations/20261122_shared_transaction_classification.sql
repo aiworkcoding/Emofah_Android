@@ -403,8 +403,45 @@ GRANT EXECUTE ON FUNCTION public.record_android_financial_event(
     text, text, text, text, numeric, text, text, text, text, text, numeric, numeric, text, text, jsonb, text, text, text, text, text, timestamptz
 ) TO anon, authenticated, service_role;
 
--- 5. Update record_android_service_operation so standalone service rows are BUSINESS_SERVICE
---    and linked to their service operation instead of creating an unclassified duplicate pending item.
+-- 5. Ensure android_service_operations supports discount_amount & all Android + Desktop service codes,
+--    drop legacy 14-arg overload, and update record_android_service_operation so standalone service rows
+--    are BUSINESS_SERVICE and linked cleanly instead of creating an unclassified duplicate pending item.
+ALTER TABLE public.android_service_operations
+    ADD COLUMN IF NOT EXISTS discount_amount numeric NOT NULL DEFAULT 0 CHECK (discount_amount >= 0);
+
+DO $$
+DECLARE
+    v_constraint_name text;
+BEGIN
+    SELECT c.conname
+    INTO v_constraint_name
+    FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = 'public'
+      AND t.relname = 'android_service_operations'
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ILIKE '%service_type%';
+
+    IF v_constraint_name IS NOT NULL THEN
+        EXECUTE format('ALTER TABLE public.android_service_operations DROP CONSTRAINT %I', v_constraint_name);
+    END IF;
+END $$;
+
+ALTER TABLE public.android_service_operations
+    ADD CONSTRAINT android_service_operations_service_type_check CHECK (
+        service_type IN (
+            'PRINTING', 'PHOTOCOPYING', 'PHOTOCOPY_BW', 'PHOTOCOPY_COLOUR',
+            'SCANNING', 'INTERNET_BROWSING', 'EGOV_ASSISTANCE',
+            'EGOV', 'P3_FORM', 'ABSTRACT',
+            'LAMINATION_BINDING', 'DOCUMENT_TYPING', 'OTHER', 'OTHER_SERVICE'
+        )
+    );
+
+DROP FUNCTION IF EXISTS public.record_android_service_operation(
+    text, text, text, text, integer, text, numeric, numeric, text, text, jsonb, text, text, timestamptz
+);
+
 CREATE OR REPLACE FUNCTION public.record_android_service_operation(
     p_client_service_id text,
     p_idempotency_key text,
@@ -428,7 +465,7 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
-    v_existing public.android_service_idempotency%ROWTYPE;
+    v_existing public.android_service_operations%ROWTYPE;
     v_clean_client_id text;
     v_clean_idem_key text;
     v_clean_type text;
@@ -497,8 +534,10 @@ BEGIN
     END IF;
 
     IF v_clean_type NOT IN (
-        'PRINTING', 'PHOTOCOPYING', 'SCANNING', 'INTERNET_BROWSING',
-        'EGOV_ASSISTANCE', 'LAMINATION_BINDING', 'DOCUMENT_TYPING', 'OTHER_SERVICE'
+        'PRINTING', 'PHOTOCOPYING', 'PHOTOCOPY_BW', 'PHOTOCOPY_COLOUR',
+        'SCANNING', 'INTERNET_BROWSING', 'EGOV_ASSISTANCE',
+        'EGOV', 'P3_FORM', 'ABSTRACT',
+        'LAMINATION_BINDING', 'DOCUMENT_TYPING', 'OTHER', 'OTHER_SERVICE'
     ) THEN
         v_clean_type := 'OTHER_SERVICE';
     END IF;
@@ -509,23 +548,41 @@ BEGIN
 
     SELECT *
     INTO v_existing
-    FROM public.android_service_idempotency
+    FROM public.android_service_operations
     WHERE idempotency_key = v_clean_idem_key
        OR client_service_id = v_clean_client_id
     LIMIT 1;
 
     IF FOUND THEN
+        SELECT COALESCE(
+            jsonb_agg(
+                jsonb_build_object(
+                    'product_id', sc.linked_product_id,
+                    'qty_deducted', sc.stock_deduct_qty,
+                    'server_qty_after', COALESCE(p.qty, sc.server_qty_after)
+                )
+            ),
+            '[]'::jsonb
+        )
+        INTO v_updated_products
+        FROM public.android_service_consumables sc
+        LEFT JOIN public.products p ON p.id = sc.linked_product_id
+        WHERE sc.service_id = v_existing.id
+          AND sc.linked_product_id IS NOT NULL
+          AND sc.stock_deduct_qty > 0;
+
         RETURN jsonb_build_object(
             'status', 'DUPLICATE_IGNORED',
-            'server_service_id', v_existing.server_service_id,
+            'server_service_id', v_existing.id,
             'total_revenue', v_existing.total_revenue,
             'already_committed', true,
-            'updated_products', '[]'::jsonb
+            'updated_products', v_updated_products
         );
     END IF;
 
     INSERT INTO public.android_service_operations (
         client_service_id,
+        idempotency_key,
         service_type,
         service_label,
         quantity_or_duration,
@@ -542,6 +599,7 @@ BEGIN
     )
     VALUES (
         v_clean_client_id,
+        v_clean_idem_key,
         v_clean_type,
         v_clean_label,
         p_quantity_or_duration,
@@ -557,20 +615,6 @@ BEGIN
         COALESCE(p_performed_at, now())
     )
     RETURNING id INTO v_service_id;
-
-    INSERT INTO public.android_service_idempotency (
-        idempotency_key,
-        client_service_id,
-        server_service_id,
-        total_revenue
-    )
-    VALUES (
-        v_clean_idem_key,
-        v_clean_client_id,
-        v_service_id,
-        v_effective_revenue
-    )
-    ON CONFLICT (idempotency_key) DO NOTHING;
 
     IF p_consumables IS NOT NULL AND jsonb_typeof(p_consumables) = 'array' THEN
         FOR v_item IN SELECT * FROM jsonb_array_elements(p_consumables)
@@ -1191,8 +1235,10 @@ BEGIN
     v_clean_note := NULLIF(btrim(COALESCE(p_note, '')), '');
     v_clean_type := upper(btrim(COALESCE(p_service_type, 'OTHER_SERVICE')));
     IF v_clean_type NOT IN (
-        'PRINTING', 'PHOTOCOPYING', 'SCANNING', 'INTERNET_BROWSING',
-        'EGOV_ASSISTANCE', 'LAMINATION_BINDING', 'DOCUMENT_TYPING', 'OTHER_SERVICE'
+        'PRINTING', 'PHOTOCOPYING', 'PHOTOCOPY_BW', 'PHOTOCOPY_COLOUR',
+        'SCANNING', 'INTERNET_BROWSING', 'EGOV_ASSISTANCE',
+        'EGOV', 'P3_FORM', 'ABSTRACT',
+        'LAMINATION_BINDING', 'DOCUMENT_TYPING', 'OTHER', 'OTHER_SERVICE'
     ) THEN
         v_clean_type := 'OTHER_SERVICE';
     END IF;
@@ -1262,6 +1308,7 @@ BEGIN
 
     INSERT INTO public.android_service_operations (
         client_service_id,
+        idempotency_key,
         service_type,
         service_label,
         quantity_or_duration,
@@ -1278,6 +1325,7 @@ BEGIN
     )
     VALUES (
         v_client_service_id,
+        'svc-' || v_clean_idem,
         v_clean_type,
         v_clean_label,
         v_qty,
@@ -1293,23 +1341,11 @@ BEGIN
         COALESCE(v_event.occurred_at, v_now)
     )
     ON CONFLICT (client_service_id) DO UPDATE
-    SET discount_amount = EXCLUDED.discount_amount,
+    SET service_type = EXCLUDED.service_type,
+        service_label = EXCLUDED.service_label,
+        discount_amount = EXCLUDED.discount_amount,
         total_revenue = EXCLUDED.total_revenue
     RETURNING id INTO v_service_id;
-
-    INSERT INTO public.android_service_idempotency (
-        idempotency_key,
-        client_service_id,
-        server_service_id,
-        total_revenue
-    )
-    VALUES (
-        'svc-' || v_clean_idem,
-        v_client_service_id,
-        v_service_id,
-        v_total_revenue
-    )
-    ON CONFLICT (idempotency_key) DO NOTHING;
 
     IF p_consumables IS NOT NULL AND jsonb_typeof(p_consumables) = 'array' THEN
         FOR v_item IN SELECT * FROM jsonb_array_elements(p_consumables)

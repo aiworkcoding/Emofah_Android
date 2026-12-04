@@ -283,6 +283,7 @@ ON CONFLICT (user_id) DO UPDATE SET staff_role = EXCLUDED.staff_role;`;
   const deployedCount = checks.filter((c) => c.status === 'DEPLOYED').length;
   const totalCount = checks.length;
   const isAllDeployed = deployedCount === totalCount;
+  const sqlLineCount = setupSql.split('\n').length;
 
   return (
     <div className="space-y-8 max-w-5xl mx-auto">
@@ -361,10 +362,10 @@ ON CONFLICT (user_id) DO UPDATE SET staff_role = EXCLUDED.staff_role;`;
             <span>Fastest Setup Option (1-Click Run)</span>
           </div>
           <h2 className="font-display text-xl sm:text-2xl font-bold text-[#103c60] dark:text-[#f1f5f9]">
-            Apply All 16 Migrations in 1 Single Step
+            Apply All Migrations in 1 Single Step
           </h2>
           <p className="text-sm text-[#475569] dark:text-[#94a3b8]">
-            We combined all 16 database migrations into a single, unified, idempotent script. You do not need to run 16 separate files!
+            We combined all database migrations—including shared cross-device transaction classification and Realtime publication—into one unified, idempotent script.
           </p>
         </div>
 
@@ -381,7 +382,7 @@ ON CONFLICT (user_id) DO UPDATE SET staff_role = EXCLUDED.staff_role;`;
               Copy Master SQL
             </h3>
             <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-              Contains all 16 tables, RPCs, RLS rules, and immutability triggers (4,456 lines).
+              Contains all tables, RPCs, Realtime publication, RLS rules, and immutability triggers ({sqlLineCount.toLocaleString()} lines).
             </p>
             <button
               type="button"

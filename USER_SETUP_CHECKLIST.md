@@ -11,10 +11,10 @@ Because AI Studio does not hold your Supabase SQL Editor admin session, **you mu
 1. Open **Supabase Dashboard** → Project `nbmmfdiqywmkjaltezro` → **SQL Editor** → **New Query**.
 2. Run the migrations:
 
-### Option A — Fastest (Run All 16 Migrations in 1 Single Step — 3 Seconds!)
+### Option A — Fastest (Run All Migrations in 1 Single Step — 3 Seconds!)
 - [ ] Open **`supabase/COMPLETE_EMOFAH_BACKEND_SETUP.sql`** (or click **"Copy Complete Setup SQL"** in the web app under **Backend Setup**).
 - [ ] Paste into Supabase SQL Editor and click **Run**.
-- [ ] All 16 migrations, tables, RPCs, RLS rules, and immutability triggers are applied atomically!
+- [ ] All tables, RPCs, Realtime publication, RLS rules, shared transaction classification, and immutability triggers are applied atomically!
 
 ### Option B — Run Individual Migrations In Order
 If you prefer running migration files one-by-one:
@@ -36,9 +36,13 @@ If you prefer running migration files one-by-one:
 - [ ] **14.** `supabase/migrations/20261116_convert_android_order_to_sale_rpc.sql` *(Stage 6.3 atomic order-to-sale conversion RPC creating real public.sales rows, deducting products.qty, and preventing double-selling)*
 - [ ] **15.** `supabase/migrations/20261116_rbac_and_rls_enforcement.sql` *(Stage 9.2 `public.android_staff_roles`, RLS enforcement across `android_*` tables, `get_my_android_staff_profile()`, and server-side Supervisor/Owner-Manager authorization inside privileged RPCs)*
 - [ ] **16.** `supabase/migrations/20261116_android_audit_events_rpc.sql` *(Stage 9.3 append-only `public.android_audit_events`, immutability trigger, idempotent batch upload RPC `record_android_audit_events`, and role-scoped `get_android_audit_events`)*
+- [ ] **17.** `supabase/migrations/20261118_initial_admin_bootstrap.sql` *(Initial admin bootstrap helper — superseded by migration 19 below)*
+- [ ] **18.** `supabase/migrations/20261119_service_types_and_discount.sql` *(Adds `discount_amount` and expanded shop `service_type` codes)*
+- [ ] **19.** `supabase/migrations/20261121_remove_staff_restrictions.sql` *(Removes staff role/bootstrap lockouts so every operator can perform all operations with audit attribution)*
+- [ ] **20.** `supabase/migrations/20261122_shared_transaction_classification.sql` *(Automatic transaction capture as `PENDING_CLASSIFICATION`, cross-device Realtime sync, `android_financial_classification_history`, and atomic classification RPCs)*
 
-3. Assign Android Staff Roles & Verify Storage:
-- [ ] In **Supabase Dashboard → Authentication → Users**, create staff accounts (`CASHIER`, `SUPERVISOR`, `OWNER_MANAGER`), then insert/update their authoritative roles in `public.android_staff_roles` via SQL Editor (e.g. `insert into public.android_staff_roles (user_id, email, full_name, staff_role) values ('<auth-user-uuid>', 'supervisor@emofah.co.ke', 'Supervisor Name', 'SUPERVISOR');`).
+3. Optional Staff Profile Directory & Verify Storage:
+- [ ] *(Optional)* In **Supabase Dashboard → Authentication → Users**, create staff accounts, and optionally insert display names into `public.android_staff_roles`. Role gates and bootstrap lockouts are disabled by `20261121_remove_staff_restrictions.sql`.
 - [ ] Open **Storage** in Supabase Dashboard and confirm `product-images` exists and is **Public** (used for product reference photos).
 
 ---
