@@ -128,6 +128,8 @@ jobs:
         id: preflight
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
         run: |
@@ -248,6 +250,8 @@ jobs:
         id: resolve_deps
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
         run: |
@@ -272,6 +276,8 @@ jobs:
         id: compile_android
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
           COMPILATION_STAGE_LABEL: "Stage 8: Android Compilation"
@@ -297,6 +303,8 @@ jobs:
         id: test_exec
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
           COMPILATION_STAGE_LABEL: "Stage 9: Unit Test Compilation"
@@ -442,6 +450,8 @@ jobs:
         id: assemble_apk
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
           COMPILATION_STAGE_LABEL: "Stage 10: Android Compilation"

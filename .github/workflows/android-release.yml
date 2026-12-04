@@ -127,6 +127,9 @@ jobs:
         id: preflight_gradle
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
         run: |
           set -euo pipefail
@@ -250,6 +253,8 @@ jobs:
         id: resolve_deps
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
         run: |
@@ -277,6 +282,8 @@ jobs:
         id: compile_release
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
           EMOFAH_REQUIRE_RELEASE_SIGNING: "true"
@@ -306,6 +313,8 @@ jobs:
         id: test_exec
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
           COMPILATION_STAGE_LABEL: "Stage 9: Unit Test Compilation"
@@ -453,6 +462,8 @@ jobs:
         id: build_release_binaries
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_LEGACY_JWT: ${{ vars.SUPABASE_LEGACY_JWT }}
           SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           CLOUD_RECOGNITION_URL: ${{ vars.CLOUD_RECOGNITION_URL }}
           EMOFAH_REQUIRE_RELEASE_SIGNING: "true"

@@ -15,7 +15,13 @@ val localProps = Properties().apply {
 }
 
 fun readConfigValue(key: String): String {
-    return (System.getenv(key) ?: localProps.getProperty(key) ?: "").trim()
+    val fromEnv = System.getenv(key)?.trim()?.takeIf { it.isNotEmpty() }
+    if (fromEnv != null) return fromEnv
+    val fromGradleProp = project.findProperty(key)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    if (fromGradleProp != null) return fromGradleProp
+    val fromLocalProps = localProps.getProperty(key)?.trim()?.takeIf { it.isNotEmpty() }
+    if (fromLocalProps != null) return fromLocalProps
+    return ""
 }
 
 fun escapeBuildConfigString(value: String): String {
@@ -50,7 +56,13 @@ android {
             if (rawAnonKey.startsWith("eyJ")) rawAnonKey else ""
         }
 
-        val supabaseAnonKey = if (rawAnonKey.isNotBlank()) rawAnonKey else supabasePublishableKey
+        val supabaseAnonKey = when {
+            rawPublishableKey.isNotBlank() -> rawPublishableKey
+            rawAnonKey.startsWith("sb_publishable_") -> rawAnonKey
+            rawAnonKey.startsWith("sb_secret_", ignoreCase = true) ||
+                rawAnonKey.contains("service_role", ignoreCase = true) -> rawAnonKey
+            else -> supabasePublishableKey
+        }
 
         val publicStorageBaseUrl = readConfigValue("PUBLIC_STORAGE_BASE_URL").ifBlank {
             "https://nbmmfdiqywmkjaltezro.supabase.co/storage/v1/object/public/product-images/"
