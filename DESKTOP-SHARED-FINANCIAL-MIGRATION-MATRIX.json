@@ -1,0 +1,81 @@
+{
+  "migration_id": "emofah-desktop-shared-financial-migration-2026",
+  "target_ecosystem": "EMOFAH Shared Financial Architecture",
+  "objects": [
+    {
+      "name": "public.financial_events",
+      "type": "TABLE",
+      "classification": "Canonical shared object",
+      "realtime_published": true,
+      "replica_identity": "FULL",
+      "rls_enabled": true
+    },
+    {
+      "name": "public.money_movements",
+      "type": "TABLE",
+      "classification": "Distinct object that must remain",
+      "realtime_published": true,
+      "replica_identity": "FULL",
+      "rls_enabled": true
+    },
+    {
+      "name": "public.financial_event_corrections",
+      "type": "TABLE",
+      "classification": "Canonical shared object",
+      "realtime_published": true,
+      "replica_identity": "FULL",
+      "rls_enabled": true
+    },
+    {
+      "name": "public.android_financial_events",
+      "type": "TABLE",
+      "classification": "Legacy object requiring bridging",
+      "realtime_published": true,
+      "replica_identity": "FULL",
+      "rls_enabled": true
+    },
+    {
+      "name": "public.notifications",
+      "type": "TABLE",
+      "classification": "Canonical shared object",
+      "realtime_published": true,
+      "replica_identity": "FULL",
+      "rls_enabled": true
+    },
+    {
+      "name": "public.resolve_financial_event",
+      "type": "RPC",
+      "classification": "Canonical shared object",
+      "security": "SECURITY DEFINER"
+    },
+    {
+      "name": "public.correct_financial_event_classification",
+      "type": "RPC",
+      "classification": "Canonical shared object",
+      "security": "SECURITY DEFINER"
+    },
+    {
+      "name": "public.get_shared_financial_summary",
+      "type": "RPC",
+      "classification": "Canonical shared object",
+      "security": "SECURITY DEFINER"
+    },
+    {
+      "name": "public.banking_record_money_movement",
+      "type": "RPC",
+      "classification": "Distinct object that must remain",
+      "security": "SECURITY DEFINER"
+    }
+  ],
+  "classifications_supported": [
+    "BUSINESS_PRODUCT",
+    "BUSINESS_SERVICE",
+    "BUSINESS_EXPENSE",
+    "INTERNAL_TRANSFER",
+    "NON_BUSINESS",
+    "PENDING_CLASSIFICATION"
+  ],
+  "test_suite_status": "PASSED",
+  "tests_passed": 33,
+  "tests_failed": 0
+}

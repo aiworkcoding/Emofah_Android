@@ -15,6 +15,7 @@ import {
   FileCode2,
 } from 'lucide-react';
 import setupSql from '../../supabase/COMPLETE_EMOFAH_BACKEND_SETUP.sql?raw';
+import migrationSql from '../../DESKTOP-SHARED-FINANCIAL-MIGRATION.sql?raw';
 
 interface RpcCheckItem {
   id: string;
@@ -27,6 +28,7 @@ interface RpcCheckItem {
 }
 
 import { supabaseConfig } from '../services/supabaseConfig';
+import { crossCheckItem } from '../services/truthMirrorService';
 
 const SUPABASE_URL = supabaseConfig.getUrl();
 const SUPABASE_PROJECT_ID = supabaseConfig.getProjectId();
@@ -34,6 +36,7 @@ const SQL_EDITOR_URL = `https://supabase.com/dashboard/project/${SUPABASE_PROJEC
 
 export function BackendSetupView({ reducedMotion = false }: { reducedMotion?: boolean }) {
   const [copiedSql, setCopiedSql] = useState(false);
+  const [copiedMigrationSql, setCopiedMigrationSql] = useState(false);
   const [copiedSecretCmd, setCopiedSecretCmd] = useState(false);
   const [copiedDeployCmd, setCopiedDeployCmd] = useState(false);
   const [copiedStaffSql, setCopiedStaffSql] = useState(false);
@@ -41,6 +44,41 @@ export function BackendSetupView({ reducedMotion = false }: { reducedMotion?: bo
   const [lastChecked, setLastChecked] = useState<string | null>(null);
 
   const [checks, setChecks] = useState<RpcCheckItem[]>([
+    {
+      id: 'financial_events',
+      name: 'public.financial_events',
+      type: 'TABLE',
+      description: 'Canonical shared financial events ledger (Realtime)',
+      status: 'CHECKING',
+    },
+    {
+      id: 'money_movements',
+      name: 'public.money_movements',
+      type: 'TABLE',
+      description: 'Distinct banking & liquidity movements ledger (Realtime)',
+      status: 'CHECKING',
+    },
+    {
+      id: 'internal_transfers',
+      name: 'public.internal_transfers',
+      type: 'TABLE',
+      description: 'Account-to-account internal transfers (Pochi/M-Pesa/Co-op)',
+      status: 'CHECKING',
+    },
+    {
+      id: 'notifications',
+      name: 'public.notifications',
+      type: 'TABLE',
+      description: 'Shared cross-platform notifications table (Realtime)',
+      status: 'CHECKING',
+    },
+    {
+      id: 'resolve_financial_event',
+      name: 'resolve_financial_event',
+      type: 'RPC',
+      description: 'Canonical 5-way financial event classification routine',
+      status: 'CHECKING',
+    },
     {
       id: 'products',
       name: 'public.products',
@@ -257,6 +295,12 @@ export function BackendSetupView({ reducedMotion = false }: { reducedMotion?: bo
     setTimeout(() => setCopiedSql(false), 3000);
   };
 
+  const handleCopyMigrationSql = () => {
+    navigator.clipboard.writeText(migrationSql);
+    setCopiedMigrationSql(true);
+    setTimeout(() => setCopiedMigrationSql(false), 3000);
+  };
+
   const handleCopySecretCmd = () => {
     navigator.clipboard.writeText('supabase secrets set GEMINI_API_KEY=your_actual_gemini_api_key_here');
     setCopiedSecretCmd(true);
@@ -384,27 +428,47 @@ ON CONFLICT (user_id) DO UPDATE SET staff_role = EXCLUDED.staff_role;`;
             <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
               Contains all tables, RPCs, Realtime publication, RLS rules, and immutability triggers ({sqlLineCount.toLocaleString()} lines).
             </p>
-            <button
-              type="button"
-              onClick={handleCopySql}
-              className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                copiedSql
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-[#14558a] dark:bg-[#43b1d4] text-white dark:text-[#060d18] hover:opacity-90'
-              }`}
-            >
-              {copiedSql ? (
-                <>
-                  <Check className="w-4 h-4" />
-                  <span>Copied to Clipboard!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-4 h-4" />
-                  <span>Copy Complete Setup SQL</span>
-                </>
-              )}
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                onClick={handleCopyMigrationSql}
+                className={`w-full py-2.5 px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  copiedMigrationSql
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-[#14558a] dark:bg-[#43b1d4] text-white dark:text-[#060d18] hover:opacity-90'
+                }`}
+              >
+                {copiedMigrationSql ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Copied Migration SQL!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-4 h-4" />
+                    <span>Copy Shared Financial Migration</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopySql}
+                className="w-full py-2 px-3 rounded-xl text-xs font-medium border border-[#103c60]/20 dark:border-[#43b1d4]/30 text-[#103c60] dark:text-[#f1f5f9] hover:bg-[#103c60]/5 cursor-pointer flex items-center justify-center gap-1.5"
+              >
+                {copiedSql ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Copied Complete Setup SQL</span>
+                  </>
+                ) : (
+                  <>
+                    <FileCode2 className="w-3.5 h-3.5" />
+                    <span>Copy All-in-One Setup SQL</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
 
           <div className="p-4 rounded-2xl bg-white/60 dark:bg-[#0c1a2e]/60 border border-[#103c60]/10 dark:border-[#43b1d4]/15 space-y-3">
@@ -470,47 +534,62 @@ ON CONFLICT (user_id) DO UPDATE SET staff_role = EXCLUDED.staff_role;`;
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {checks.map((item) => (
-            <div
-              key={item.id}
-              className="p-3.5 rounded-2xl bg-white/50 dark:bg-[#0c1a2e]/50 border border-[#103c60]/[0.06] dark:border-[#43b1d4]/[0.1] space-y-1.5"
-            >
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-semibold text-[#103c60] dark:text-[#f1f5f9] truncate">
-                  {item.name}
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
-                    item.status === 'DEPLOYED'
-                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : item.status === 'CHECKING'
-                      ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                      : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                  }`}
-                >
-                  {item.status === 'DEPLOYED' ? (
-                    <>
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>Active</span>
-                    </>
-                  ) : item.status === 'CHECKING' ? (
-                    <>
-                      <RefreshCw className="w-3 h-3 animate-spin" />
-                      <span>Checking</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertCircle className="w-3 h-3" />
-                      <span>Pending Run</span>
-                    </>
-                  )}
-                </span>
+          {checks.map((item) => {
+            const mirrorCheck = crossCheckItem(item.id, item.name, item.type);
+            return (
+              <div
+                key={item.id}
+                className="p-3.5 rounded-2xl bg-white/50 dark:bg-[#0c1a2e]/50 border border-[#103c60]/[0.06] dark:border-[#43b1d4]/[0.1] space-y-1.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-semibold text-[#103c60] dark:text-[#f1f5f9] truncate">
+                    {item.name}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                      item.status === 'DEPLOYED'
+                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                        : item.status === 'CHECKING'
+                        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                        : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                    }`}
+                  >
+                    {item.status === 'DEPLOYED' ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Active</span>
+                      </>
+                    ) : item.status === 'CHECKING' ? (
+                      <>
+                        <RefreshCw className="w-3 h-3 animate-spin" />
+                        <span>Checking</span>
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="w-3 h-3" />
+                        <span>Pending Run</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+                <p className="text-[11px] text-[#64748b] dark:text-[#94a3b8] line-clamp-1">
+                  {item.description}
+                </p>
+
+                {mirrorCheck.foundInMirror && (
+                  <div className="pt-1.5 border-t border-[#103c60]/[0.04] dark:border-[#43b1d4]/[0.08] flex items-center justify-between text-[10px] font-mono-data text-emerald-600 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3 shrink-0" />
+                      <span>Mirror v2.0 Verified</span>
+                    </span>
+                    <span className="text-[9px] text-[#64748b] dark:text-[#94a3b8]">
+                      {mirrorCheck.truthDetails?.columnsCount ? `${mirrorCheck.truthDetails.columnsCount} cols` : mirrorCheck.truthDetails?.securityMode ? mirrorCheck.truthDetails.securityMode.replace('SECURITY ', '') : 'Present'}
+                    </span>
+                  </div>
+                )}
               </div>
-              <p className="text-[11px] text-[#64748b] dark:text-[#94a3b8] line-clamp-1">
-                {item.description}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 

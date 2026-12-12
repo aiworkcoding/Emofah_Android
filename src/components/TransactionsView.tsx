@@ -1,23 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
+  ArrowRightLeft,
   ArrowUpRight,
   Ban,
   Briefcase,
   CheckCircle2,
   Clock,
+  Edit3,
   History,
   Package,
+  Receipt,
   RefreshCw,
   Search,
+  TrendingDown,
   X,
 } from 'lucide-react';
 import {
   canClassifyAsRevenue,
   canClassifyTransaction,
   computeTransactionBusinessContribution,
+  EXPENSE_CATEGORIES,
   formatKes,
   isSaleAvailableForLinking,
+  OPERATIONAL_ACCOUNTS,
   SERVICE_OPERATION_OPTIONS,
   type BusinessBalanceSummary,
   type ClassificationHistoryEntry,
@@ -26,9 +32,16 @@ import {
   type SharedFinancialTransaction,
 } from '../services/financialBalance';
 import type { ClassificationActionResult } from '../services/financialTransactions';
+import { getAccountLabel } from '../services/moneyMovementService';
 import type { ProductIdentity } from '../services/productCatalog';
 
-export type ClassificationModalMode = 'product' | 'service' | 'non_business';
+export type ClassificationModalMode =
+  | 'product'
+  | 'service'
+  | 'expense'
+  | 'transfer'
+  | 'correction'
+  | 'non_business';
 
 interface TransactionsViewProps {
   transactions: SharedFinancialTransaction[];
@@ -67,9 +80,29 @@ interface TransactionsViewProps {
     discountAmount?: number;
     note?: string | null;
   }) => Promise<ClassificationActionResult>;
+  onClassifyExpense?: (params: {
+    eventId: string;
+    category: string;
+    subcategory?: string | null;
+    payeeName?: string | null;
+    description?: string | null;
+    amount?: number;
+  }) => Promise<ClassificationActionResult>;
+  onClassifyInternalTransfer?: (params: {
+    eventId: string;
+    sourceAccount: string;
+    destinationAccount: string;
+    notes?: string | null;
+  }) => Promise<ClassificationActionResult>;
   onClassifyNonBusiness: (params: {
     eventId: string;
     reason?: string | null;
+  }) => Promise<ClassificationActionResult>;
+  onCorrectClassification?: (params: {
+    eventId: string;
+    newResolutionType: 'matched_sale' | 'service' | 'expense' | 'internal_transfer' | 'personal_excluded';
+    reason: string;
+    details: Record<string, unknown>;
   }) => Promise<ClassificationActionResult>;
 }
 
@@ -78,6 +111,8 @@ type FilterView =
   | 'PENDING_CLASSIFICATION'
   | 'BUSINESS_PRODUCT'
   | 'BUSINESS_SERVICE'
+  | 'BUSINESS_EXPENSE'
+  | 'INTERNAL_TRANSFER'
   | 'NON_BUSINESS'
   | 'HISTORY';
 
@@ -100,9 +135,13 @@ function statusDisplayLabel(status: ClassificationStatus): string {
     case 'BUSINESS_PRODUCT':
       return 'Product Sale';
     case 'BUSINESS_SERVICE':
-      return 'Service';
+      return 'Service Revenue';
+    case 'BUSINESS_EXPENSE':
+      return 'Business Expense';
+    case 'INTERNAL_TRANSFER':
+      return 'Internal Transfer';
     case 'NON_BUSINESS':
-      return 'Excluded (Non-Business)';
+      return 'Excluded (Personal)';
   }
 }
 
@@ -126,7 +165,10 @@ export function TransactionsView({
   onRefresh,
   onClassifyProduct,
   onClassifyService,
+  onClassifyExpense,
+  onClassifyInternalTransfer,
   onClassifyNonBusiness,
+  onCorrectClassification,
 }: TransactionsViewProps) {
   const [filterView, setFilterView] = useState<FilterView>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -151,13 +193,24 @@ export function TransactionsView({
   const [serviceDiscount, setServiceDiscount] = useState<string>('0');
   const [serviceNote, setServiceNote] = useState<string>('');
 
+  // Expense modal form state
+  const [expenseCategory, setExpenseCategory] = useState<string>(EXPENSE_CATEGORIES[0]);
+  const [expensePayee, setExpensePayee] = useState<string>('');
+  const [expenseDescription, setExpenseDescription] = useState<string>('');
+
+  // Transfer modal form state
+  const [transferSource, setTransferSource] = useState<string>(OPERATIONAL_ACCOUNTS[0].code);
+  const [transferDest, setTransferDest] = useState<string>(OPERATIONAL_ACCOUNTS[1].code);
+  const [transferNotes, setTransferNotes] = useState<string>('');
+
+  // Correction modal form state
+  const [correctionTargetType, setCorrectionTargetType] = useState<'matched_sale' | 'service' | 'expense' | 'internal_transfer' | 'personal_excluded'>('expense');
+  const [correctionReason, setCorrectionReason] = useState<string>('');
+
   // Non-business modal form state
   const [nonBizReason, setNonBizReason] = useState<string>('Personal / non-business transfer');
 
   const openModal = (tx: SharedFinancialTransaction, mode: ClassificationModalMode) => {
-    if ((mode === 'product' || mode === 'service') && !canClassifyAsRevenue(tx)) {
-      return;
-    }
     setModalTarget({ tx, mode });
     setProductLinkMode('new_sale');
     setProductQty('1');
@@ -173,6 +226,21 @@ export function TransactionsView({
     setServiceDiscount('0');
     setServiceNote(tx.counterparty ? `Payment from ${tx.counterparty}` : '');
 
+    setExpenseCategory(EXPENSE_CATEGORIES[0]);
+    setExpensePayee(tx.counterparty || 'Vendor');
+    setExpenseDescription(tx.rawEvidence || `Business expense payment ${tx.referenceCode || ''}`);
+
+    if (tx.direction === 'OUTFLOW') {
+      setTransferSource('MPESA_FLOAT');
+      setTransferDest('COOP_BANK');
+    } else {
+      setTransferSource('POCHI_LA_BIASHARA');
+      setTransferDest('MPESA_FLOAT');
+    }
+    setTransferNotes(`Liquidity transfer for ${tx.referenceCode || 'account top-up'}`);
+
+    setCorrectionTargetType(tx.direction === 'OUTFLOW' ? 'expense' : 'matched_sale');
+    setCorrectionReason('');
     setNonBizReason('Personal / non-business transaction');
   };
 
@@ -218,6 +286,9 @@ export function TransactionsView({
         (tx.linkedProductName || '').toLowerCase().includes(q) ||
         (tx.serviceLabel || '').toLowerCase().includes(q) ||
         (tx.rawEvidence || '').toLowerCase().includes(q) ||
+        (tx.expenseCategory || '').toLowerCase().includes(q) ||
+        (tx.sourceAccount || '').toLowerCase().includes(q) ||
+        (tx.destinationAccount || '').toLowerCase().includes(q) ||
         String(tx.amount).includes(q)
       );
     });
@@ -234,13 +305,6 @@ export function TransactionsView({
       SERVICE_OPERATION_OPTIONS[0],
     [serviceType]
   );
-
-  const computedServiceNet = useMemo(() => {
-    const q = Math.max(1, Number(serviceQty) || 1);
-    const up = Math.max(0, Number(serviceUnitPrice) || 0);
-    const disc = Math.max(0, Number(serviceDiscount) || 0);
-    return Math.max(0, Math.round((q * up - disc) * 100) / 100);
-  }, [serviceQty, serviceUnitPrice, serviceDiscount]);
 
   const handleSubmitProduct = async () => {
     if (!modalTarget) return;
@@ -298,6 +362,58 @@ export function TransactionsView({
     }
   };
 
+  const handleSubmitExpense = async () => {
+    if (!modalTarget || !onClassifyExpense) return;
+    const res = await onClassifyExpense({
+      eventId: modalTarget.tx.id,
+      category: expenseCategory,
+      payeeName: expensePayee || 'Vendor',
+      description: expenseDescription,
+      amount: modalTarget.tx.amount,
+    });
+    if (res.status === 'COMMITTED' || res.status === 'ALREADY_CLASSIFIED' || res.status === 'DUPLICATE_IGNORED') {
+      setModalTarget(null);
+    }
+  };
+
+  const handleSubmitTransfer = async () => {
+    if (!modalTarget || !onClassifyInternalTransfer) return;
+    if (transferSource === transferDest) {
+      alert('Source and destination accounts must be distinct.');
+      return;
+    }
+    const res = await onClassifyInternalTransfer({
+      eventId: modalTarget.tx.id,
+      sourceAccount: transferSource,
+      destinationAccount: transferDest,
+      notes: transferNotes,
+    });
+    if (res.status === 'COMMITTED' || res.status === 'ALREADY_CLASSIFIED' || res.status === 'DUPLICATE_IGNORED') {
+      setModalTarget(null);
+    }
+  };
+
+  const handleSubmitCorrection = async () => {
+    if (!modalTarget || !onCorrectClassification) return;
+    if (!correctionReason.trim()) {
+      alert('A documented reason is mandatory for correcting a classified financial transaction.');
+      return;
+    }
+    const res = await onCorrectClassification({
+      eventId: modalTarget.tx.id,
+      newResolutionType: correctionTargetType,
+      reason: correctionReason.trim(),
+      details: {
+        category: expenseCategory,
+        source_account: transferSource,
+        destination_account: transferDest,
+      },
+    });
+    if (res.status === 'COMMITTED' || res.status === 'ALREADY_CLASSIFIED' || res.status === 'DUPLICATE_IGNORED') {
+      setModalTarget(null);
+    }
+  };
+
   const handleSubmitNonBusiness = async () => {
     if (!modalTarget) return;
     const res = await onClassifyNonBusiness({
@@ -315,16 +431,18 @@ export function TransactionsView({
       <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#103c60] dark:text-[#f1f5f9]">
-            Transactions &amp; Classification
+            Shared Financial Transactions
           </h1>
           <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-[#64748b] dark:text-[#94a3b8]">
-            <span>Shared Supabase Ledger</span>
+            <span className="font-semibold text-[#14558a] dark:text-[#43b1d4]">
+              Canonical public.financial_events
+            </span>
             <span aria-hidden="true">·</span>
-            <span>{isRealtimeConnected ? 'Live sync active' : 'Auto-refreshing'}</span>
+            <span>{isRealtimeConnected ? 'Live Supabase Realtime active' : 'Polling auto-refresh'}</span>
             {lastUpdatedAt && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="font-mono-data tabular-nums">Updated {lastUpdatedAt}</span>
+                <span className="font-mono-data tabular-nums">Synced at {lastUpdatedAt}</span>
               </>
             )}
           </div>
@@ -337,182 +455,168 @@ export function TransactionsView({
           className="min-h-[42px] px-4 py-2 rounded-xl bg-white/80 dark:bg-[#0d1f36] border border-[#103c60]/12 dark:border-[#43b1d4]/20 text-xs font-semibold text-[#103c60] dark:text-[#f1f5f9] hover:bg-white dark:hover:bg-[#132945] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-          <span>{isRefreshing ? 'Refreshing' : 'Refresh Ledger'}</span>
+          <span>{isRefreshing ? 'Reconciling...' : 'Reconcile Ledger'}</span>
         </button>
       </header>
 
-      {/* Authoritative Business Balance Strip (Strictly Derived From Classified Business Transactions) */}
+      {/* Authoritative Financial Balance Summary Strip (5 Canonical Classifications) */}
       <section
-        aria-label="Business balance overview"
-        className="emofah-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 divide-y sm:divide-y-0 sm:divide-x divide-[#103c60]/10 dark:divide-[#43b1d4]/15"
+        aria-label="Authoritative Financial Breakdown"
+        className="emofah-glass rounded-2xl p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4"
       >
-        <div className="space-y-1 pr-2">
-          <div className="text-xs font-medium text-[#64748b] dark:text-[#94a3b8]">
-            Business Balance (Classified)
+        <div className="p-3.5 rounded-xl bg-white/60 dark:bg-[#0d1f36]/60 border border-[#103c60]/10 dark:border-[#43b1d4]/15">
+          <div className="text-xs font-medium text-[#64748b] dark:text-[#94a3b8] flex items-center justify-between">
+            <span>Net Business Balance</span>
+            <Receipt className="w-3.5 h-3.5 text-[#14558a] dark:text-[#43b1d4]" />
           </div>
-          <div className="font-mono-data tabular-nums text-2xl font-bold text-[#103c60] dark:text-[#f1f5f9]">
+          <div className="font-mono-data tabular-nums text-xl font-bold text-[#103c60] dark:text-[#f1f5f9] mt-1">
             {formatKes(summary.businessBalance)}
           </div>
-          <div className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-            Excludes pending &amp; personal items
+          <div className="text-[11px] text-[#64748b] dark:text-[#94a3b8] mt-0.5">
+            (Product + Service) − Expenses
           </div>
         </div>
 
-        <div className="space-y-1 pt-3 sm:pt-0 sm:pl-5 pr-2">
-          <div className="text-xs font-medium text-[#64748b] dark:text-[#94a3b8]">
-            Product Sales ({summary.businessProductCount})
+        <div className="p-3.5 rounded-xl bg-white/60 dark:bg-[#0d1f36]/60 border border-emerald-500/15">
+          <div className="text-xs font-medium text-emerald-800 dark:text-emerald-400 flex items-center justify-between">
+            <span>Product Sales ({summary.businessProductCount})</span>
+            <Package className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
           </div>
-          <div className="font-mono-data tabular-nums text-xl font-semibold text-emerald-700 dark:text-emerald-400">
+          <div className="font-mono-data tabular-nums text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">
             {formatKes(summary.businessProductNet)}
           </div>
-          <div className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-            Single-counted inventory sales
+          <div className="text-[11px] text-[#64748b] dark:text-[#94a3b8] mt-0.5">
+            Single-counted inventory
           </div>
         </div>
 
-        <div className="space-y-1 pt-3 sm:pt-0 sm:pl-5 pr-2">
-          <div className="text-xs font-medium text-[#64748b] dark:text-[#94a3b8]">
-            Service Revenue ({summary.businessServiceCount})
+        <div className="p-3.5 rounded-xl bg-white/60 dark:bg-[#0d1f36]/60 border border-sky-500/15">
+          <div className="text-xs font-medium text-sky-800 dark:text-sky-400 flex items-center justify-between">
+            <span>Service Revenue ({summary.businessServiceCount})</span>
+            <Briefcase className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
           </div>
-          <div className="font-mono-data tabular-nums text-xl font-semibold text-[#14558a] dark:text-[#43b1d4]">
+          <div className="font-mono-data tabular-nums text-xl font-bold text-sky-700 dark:text-sky-400 mt-1">
             {formatKes(summary.businessServiceNet)}
           </div>
-          <div className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-            Net after discounts
+          <div className="text-[11px] text-[#64748b] dark:text-[#94a3b8] mt-0.5">
+            Net service revenue
           </div>
         </div>
 
-        <div className="space-y-1 pt-3 sm:pt-0 sm:pl-5">
-          <div className="text-xs font-medium text-[#64748b] dark:text-[#94a3b8]">
-            Excluded From Balance
+        <div className="p-3.5 rounded-xl bg-white/60 dark:bg-[#0d1f36]/60 border border-rose-500/15">
+          <div className="text-xs font-medium text-rose-800 dark:text-rose-400 flex items-center justify-between">
+            <span>Business Expenses ({summary.businessExpenseCount})</span>
+            <TrendingDown className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
           </div>
-          <div className="font-mono-data tabular-nums text-xl font-semibold text-[#475569] dark:text-[#cbd5e1]">
-            {formatKes(summary.pendingExcludedAmount + summary.nonBusinessExcludedAmount)}
+          <div className="font-mono-data tabular-nums text-xl font-bold text-rose-700 dark:text-rose-400 mt-1">
+            {formatKes(summary.businessExpenseNet)}
           </div>
-          <div className="text-xs text-[#64748b] dark:text-[#94a3b8] font-mono-data tabular-nums">
-            {summary.pendingCount} pending · {summary.nonBusinessCount} non-business
+          <div className="text-[11px] text-[#64748b] dark:text-[#94a3b8] mt-0.5">
+            Deducted from business net
+          </div>
+        </div>
+
+        <div className="p-3.5 rounded-xl bg-white/60 dark:bg-[#0d1f36]/60 border border-purple-500/15">
+          <div className="text-xs font-medium text-purple-800 dark:text-purple-400 flex items-center justify-between">
+            <span>Internal Transfers ({summary.internalTransferCount})</span>
+            <ArrowRightLeft className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
+          </div>
+          <div className="font-mono-data tabular-nums text-xl font-bold text-purple-700 dark:text-purple-400 mt-1">
+            {formatKes(summary.internalTransferVolume)}
+          </div>
+          <div className="text-[11px] text-[#64748b] dark:text-[#94a3b8] mt-0.5">
+            Zero profit impact · Liquidity only
           </div>
         </div>
       </section>
 
-      {/* Banners for warnings, errors, or action results */}
-      {warning && (
-        <div className="rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/30 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
-          {warning}
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-xl border border-rose-300 dark:border-rose-700/60 bg-rose-50/90 dark:bg-rose-950/30 px-4 py-3 text-xs text-rose-900 dark:text-rose-200">
-          {error}
-        </div>
-      )}
-
+      {/* Action feedback banner */}
       {actionFeedback && (
         <div
-          className={`rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
+          role="status"
+          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs ${
             actionFeedback.tone === 'success'
-              ? 'border-emerald-300 dark:border-emerald-700/60 bg-emerald-50/90 dark:bg-emerald-950/30 text-emerald-900 dark:text-emerald-200'
+              ? 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-700/60 text-emerald-900 dark:text-emerald-200'
               : actionFeedback.tone === 'warning'
-              ? 'border-amber-300 dark:border-amber-700/60 bg-amber-50/90 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
-              : 'border-rose-300 dark:border-rose-700/60 bg-rose-50/90 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200'
+              ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-300 dark:border-amber-700/60 text-amber-900 dark:text-amber-200'
+              : 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-300 dark:border-rose-700/60 text-rose-900 dark:text-rose-200'
           }`}
         >
           <span>{actionFeedback.message}</span>
           <button
             type="button"
             onClick={onClearFeedback}
-            className="text-current opacity-75 hover:opacity-100 cursor-pointer"
-            aria-label="Dismiss message"
+            className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
 
-      {/* Segmented Filter Controls & Search */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/75 dark:bg-[#0d1f36]/80 border border-[#103c60]/10 dark:border-[#43b1d4]/15">
+      {/* Filter and Search Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-[#081220] border border-[#103c60]/10 dark:border-[#43b1d4]/15">
           {(
             [
-              { id: 'ALL', label: `All (${transactions.length})` },
+              { id: 'ALL', label: 'All Transactions' },
               { id: 'PENDING_CLASSIFICATION', label: `Pending (${summary.pendingCount})` },
-              { id: 'BUSINESS_PRODUCT', label: `Products (${summary.businessProductCount})` },
-              { id: 'BUSINESS_SERVICE', label: `Services (${summary.businessServiceCount})` },
-              { id: 'NON_BUSINESS', label: `Removed (${summary.nonBusinessCount})` },
-              { id: 'HISTORY', label: `History (${history.length})` },
-            ] as { id: FilterView; label: string }[]
-          ).map((tab) => {
-            const active = filterView === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setFilterView(tab.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-[#14558a] dark:bg-[#43b1d4] text-white dark:text-[#060d18]'
-                    : 'text-[#475569] dark:text-[#94a3b8] hover:text-[#103c60] dark:hover:text-[#f1f5f9]'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
+              { id: 'BUSINESS_PRODUCT', label: 'Products' },
+              { id: 'BUSINESS_SERVICE', label: 'Services' },
+              { id: 'BUSINESS_EXPENSE', label: 'Expenses' },
+              { id: 'INTERNAL_TRANSFER', label: 'Transfers' },
+              { id: 'NON_BUSINESS', label: 'Personal' },
+              { id: 'HISTORY', label: 'Audit History' },
+            ] as const
+          ).map(({ id, label }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setFilterView(id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                filterView === id
+                  ? 'bg-white dark:bg-[#14558a] text-[#103c60] dark:text-[#f1f5f9] shadow-xs'
+                  : 'text-[#64748b] dark:text-[#94a3b8] hover:text-[#103c60] dark:hover:text-[#f1f5f9]'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
-        <label className="relative flex-1 md:max-w-xs">
-          <Search className="w-4 h-4 text-[#64748b] dark:text-[#94a3b8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="relative min-w-[240px] max-w-sm">
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#64748b]" />
           <input
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search reference, sender, product..."
-            className="w-full min-h-[40px] pl-9 pr-3 rounded-xl bg-white/85 dark:bg-[#0d1f36] border border-[#103c60]/12 dark:border-[#43b1d4]/20 text-xs text-[#103c60] dark:text-[#f1f5f9] placeholder:text-[#94a3b8] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+            placeholder="Search reference, account, party..."
+            className="w-full pl-8 pr-3 py-2 rounded-xl bg-white/70 dark:bg-[#0d1f36]/70 border border-[#103c60]/12 dark:border-[#43b1d4]/20 text-xs text-[#103c60] dark:text-[#f1f5f9] placeholder-[#94a3b8] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
           />
-        </label>
+        </div>
       </div>
 
-      {/* Main Content Area: Ledger or Immutable Audit History */}
-      {isLoading ? (
-        <div className="emofah-glass rounded-2xl p-6 space-y-3">
-          {[1, 2, 3, 4].map((row) => (
-            <div
-              key={row}
-              className="h-12 rounded-xl bg-[#103c60]/6 dark:bg-[#43b1d4]/8 animate-pulse"
-            />
-          ))}
-        </div>
-      ) : filterView === 'HISTORY' ? (
-        <section className="emofah-glass rounded-2xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#103c60]/10 dark:border-[#43b1d4]/15 flex items-center gap-2 text-xs font-semibold text-[#103c60] dark:text-[#f1f5f9]">
-            <History className="w-4 h-4" />
-            <span>Immutable Classification History ({history.length})</span>
-          </div>
+      {/* Transactions List or History Table */}
+      {filterView === 'HISTORY' ? (
+        <section className="emofah-glass rounded-2xl overflow-hidden p-5 space-y-4">
+          <h2 className="text-sm font-bold text-[#103c60] dark:text-[#f1f5f9] flex items-center gap-2">
+            <History className="w-4 h-4 text-[#14558a] dark:text-[#43b1d4]" />
+            <span>Classification Audit Trail &amp; Reversal Journal</span>
+          </h2>
           {history.length === 0 ? (
-            <div className="p-8 text-center text-sm text-[#64748b] dark:text-[#94a3b8]">
-              No classification history entries recorded yet.
-            </div>
+            <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">No classification corrections recorded yet.</p>
           ) : (
-            <ul className="divide-y divide-[#103c60]/8 dark:divide-[#43b1d4]/12">
+            <ul className="divide-y divide-[#103c60]/10 dark:divide-[#43b1d4]/12 text-xs">
               {history.map((entry) => (
-                <li key={entry.id} className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
-                  <div className="space-y-1">
+                <li key={entry.id} className="py-3 flex items-start justify-between gap-4">
+                  <div>
                     <div className="font-semibold text-[#103c60] dark:text-[#f1f5f9]">
-                      {entry.action.replace(/_/g, ' ')} · {entry.previousStatus || 'NEW'} → {entry.newStatus}
+                      {entry.action} · {entry.previousStatus || 'PENDING'} → {entry.newStatus}
                     </div>
-                    <div className="text-[#64748b] dark:text-[#94a3b8]">
-                      {[
-                        entry.note,
-                        entry.linkedSaleId ? `Sale #${entry.linkedSaleId}` : null,
-                        entry.actorId ? `By ${entry.actorId}` : null,
-                        entry.deviceId ? `Device: ${entry.deviceId}` : null,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
+                    <div className="text-[#64748b] dark:text-[#94a3b8] mt-0.5">
+                      {entry.note} · Actor: {entry.actorId || 'operator'}
                     </div>
                   </div>
-                  <div className="font-mono-data tabular-nums text-[#64748b] dark:text-[#94a3b8] shrink-0">
+                  <div className="font-mono-data tabular-nums text-[#64748b]">
                     {formatTimestamp(entry.createdAt)}
                   </div>
                 </li>
@@ -523,10 +627,10 @@ export function TransactionsView({
       ) : filteredTransactions.length === 0 ? (
         <div className="emofah-glass rounded-2xl p-10 text-center space-y-2">
           <p className="text-sm font-semibold text-[#103c60] dark:text-[#f1f5f9]">
-            No transactions match the current filter
+            No transactions match the selected filter
           </p>
           <p className="text-xs text-[#64748b] dark:text-[#94a3b8]">
-            Transactions captured automatically on Android appear here immediately for shared classification.
+            Events captured on Android or recorded on Desktop synchronize automatically to this canonical view.
           </p>
         </div>
       ) : (
@@ -536,7 +640,7 @@ export function TransactionsView({
               const isInflow = tx.direction === 'INFLOW';
               const isPending = canClassifyTransaction(tx);
               const isBusy = busyEventId === tx.id;
-              const businessContribution = computeTransactionBusinessContribution(tx);
+              const contribution = computeTransactionBusinessContribution(tx);
 
               return (
                 <li
@@ -552,23 +656,25 @@ export function TransactionsView({
                               ? 'text-emerald-700 dark:text-emerald-400'
                               : tx.direction === 'OUTFLOW'
                               ? 'text-rose-700 dark:text-rose-400'
-                              : 'text-[#475569] dark:text-[#cbd5e1]'
+                              : 'text-purple-700 dark:text-purple-400'
                           }`}
                         >
                           {isInflow ? (
                             <ArrowDownLeft className="w-4 h-4 shrink-0" />
-                          ) : (
+                          ) : tx.direction === 'OUTFLOW' ? (
                             <ArrowUpRight className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <ArrowRightLeft className="w-4 h-4 shrink-0" />
                           )}
                           {formatKes(tx.amount)}
                         </span>
 
                         <span className="text-sm font-semibold text-[#103c60] dark:text-[#f1f5f9]">
                           {isInflow
-                            ? 'Received'
+                            ? 'Received Money'
                             : tx.direction === 'OUTFLOW'
-                            ? 'Sent'
-                            : 'Transfer'}
+                            ? 'Sent Money'
+                            : 'Account Transfer'}
                         </span>
 
                         <span
@@ -578,7 +684,11 @@ export function TransactionsView({
                               : tx.classificationStatus === 'BUSINESS_PRODUCT'
                               ? 'text-emerald-700 dark:text-emerald-400'
                               : tx.classificationStatus === 'BUSINESS_SERVICE'
-                              ? 'text-[#14558a] dark:text-[#43b1d4]'
+                              ? 'text-sky-700 dark:text-sky-400'
+                              : tx.classificationStatus === 'BUSINESS_EXPENSE'
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : tx.classificationStatus === 'INTERNAL_TRANSFER'
+                              ? 'text-purple-700 dark:text-purple-400'
                               : 'text-[#64748b] dark:text-[#94a3b8]'
                           }`}
                         >
@@ -586,6 +696,8 @@ export function TransactionsView({
                             <Clock className="w-3.5 h-3.5" />
                           ) : tx.classificationStatus === 'NON_BUSINESS' ? (
                             <Ban className="w-3.5 h-3.5" />
+                          ) : tx.classificationStatus === 'INTERNAL_TRANSFER' ? (
+                            <ArrowRightLeft className="w-3.5 h-3.5" />
                           ) : (
                             <CheckCircle2 className="w-3.5 h-3.5" />
                           )}
@@ -594,7 +706,7 @@ export function TransactionsView({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#334155] dark:text-[#cbd5e1]">
-                        <span>{tx.counterparty || 'Unidentified counterparty'}</span>
+                        <span>{tx.counterparty || 'Counterparty'}</span>
                         {tx.counterpartyAccount && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -602,41 +714,42 @@ export function TransactionsView({
                           </>
                         )}
                         <span aria-hidden="true">·</span>
-                        <span className="font-mono-data tabular-nums">
-                          Ref {tx.referenceCode || tx.clientEventId || tx.id.slice(0, 8)}
-                        </span>
+                        <span className="font-mono-data tabular-nums">Ref {tx.referenceCode || tx.id.slice(0, 8)}</span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono-data tabular-nums">{formatTimestamp(tx.occurredAt)}</span>
-                        {tx.transactionCost !== null && tx.transactionCost > 0 && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="font-mono-data tabular-nums">
-                              Fee {formatKes(tx.transactionCost)}
-                            </span>
-                          </>
-                        )}
+                        <span aria-hidden="true">·</span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono uppercase bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                          {tx.source}
+                        </span>
                       </div>
 
+                      {/* Classification Detail Tag */}
                       {tx.classificationStatus !== 'PENDING_CLASSIFICATION' && (
                         <div className="text-xs text-[#64748b] dark:text-[#94a3b8] flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {tx.classificationStatus === 'INTERNAL_TRANSFER' && (
+                            <span className="font-semibold text-purple-700 dark:text-purple-300 inline-flex items-center gap-1">
+                              <span>
+                                {getAccountLabel(tx.sourceAccount || 'POCHI_LA_BIASHARA')} → {getAccountLabel(tx.destinationAccount || 'MPESA_FLOAT')}
+                              </span>
+                              <span className="text-[11px] font-normal text-slate-500">
+                                (Excluded from profit/loss totals)
+                              </span>
+                            </span>
+                          )}
+                          {tx.classificationStatus === 'BUSINESS_EXPENSE' && (
+                            <span className="font-semibold text-rose-700 dark:text-rose-300">
+                              Expense: {tx.expenseCategory || 'General Operating'} {tx.expensePayee ? `(Payee: ${tx.expensePayee})` : ''}
+                            </span>
+                          )}
                           {tx.classificationStatus === 'BUSINESS_PRODUCT' && (
-                            <span className="font-medium text-[#103c60] dark:text-[#f1f5f9]">
-                              {tx.linkedProductName || 'Product'}
-                              {tx.linkedQuantity ? ` × ${tx.linkedQuantity}` : ''}
-                              {tx.linkedSaleId ? ` (Sale #${tx.linkedSaleId})` : ''}
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                              Sale: {tx.linkedProductName || 'Product'} {tx.linkedSaleId ? `(#${tx.linkedSaleId})` : ''}
                             </span>
                           )}
                           {tx.classificationStatus === 'BUSINESS_SERVICE' && (
-                            <span className="font-medium text-[#103c60] dark:text-[#f1f5f9]">
-                              {tx.serviceLabel || tx.linkedProductName || 'Service'}
-                              {tx.linkedQuantity ? ` × ${tx.linkedQuantity}` : ''}
-                              {tx.serviceDiscountAmount && tx.serviceDiscountAmount > 0
-                                ? ` · Discount ${formatKes(tx.serviceDiscountAmount)}`
-                                : ''}
+                            <span className="font-semibold text-sky-700 dark:text-sky-300">
+                              Service: {tx.serviceLabel || tx.serviceType || 'Service'}
                             </span>
-                          )}
-                          {tx.classificationStatus === 'NON_BUSINESS' && (
-                            <span>Excluded from business balance · Original evidence retained</span>
                           )}
                           {tx.classificationNote && (
                             <>
@@ -644,73 +757,105 @@ export function TransactionsView({
                               <span>{tx.classificationNote}</span>
                             </>
                           )}
-                          {tx.classifiedDevice && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span>Classified via {tx.classifiedDevice}</span>
-                            </>
-                          )}
                         </div>
-                      )}
-
-                      {tx.rawEvidence && (
-                        <p className="text-xs text-[#64748b] dark:text-[#94a3b8] line-clamp-1">
-                          {tx.rawEvidence}
-                        </p>
                       )}
                     </div>
 
+                    {/* Action buttons */}
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {isPending ? (
                         <>
-                          {canClassifyAsRevenue(tx) ? (
+                          {isInflow ? (
                             <>
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => openModal(tx, 'product')}
-                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#14558a] hover:bg-[#103c60] dark:bg-[#43b1d4] dark:hover:bg-[#348fc2] text-white dark:text-[#060d18] text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                               >
                                 <Package className="w-3.5 h-3.5" />
-                                <span>Link Product</span>
+                                <span>Product Sale</span>
                               </button>
 
                               <button
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => openModal(tx, 'service')}
-                                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#103c60]/18 dark:border-[#43b1d4]/28 text-[#103c60] dark:text-[#f1f5f9] hover:bg-[#103c60]/5 dark:hover:bg-[#43b1d4]/10 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-sky-500/40 text-sky-700 dark:text-sky-300 hover:bg-sky-50 dark:hover:bg-sky-950/40 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                               >
                                 <Briefcase className="w-3.5 h-3.5" />
-                                <span>Link Service</span>
+                                <span>Service</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openModal(tx, 'transfer')}
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-purple-500/40 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                              >
+                                <ArrowRightLeft className="w-3.5 h-3.5" />
+                                <span>Pochi Sweep</span>
                               </button>
                             </>
                           ) : (
-                            <span className="text-[11px] font-medium text-[#64748b] dark:text-[#94a3b8] px-2">
-                              Non-revenue transfer/outflow
-                            </span>
+                            <>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openModal(tx, 'expense')}
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                              >
+                                <TrendingDown className="w-3.5 h-3.5" />
+                                <span>Business Expense</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => openModal(tx, 'transfer')}
+                                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-purple-500/40 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                              >
+                                <ArrowRightLeft className="w-3.5 h-3.5" />
+                                <span>Bank Transfer</span>
+                              </button>
+                            </>
                           )}
 
                           <button
                             type="button"
                             disabled={isBusy}
                             onClick={() => openModal(tx, 'non_business')}
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-[#475569] dark:text-[#cbd5e1] hover:bg-slate-100 dark:hover:bg-slate-800/60 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
                           >
                             <Ban className="w-3.5 h-3.5" />
-                            <span>Remove</span>
+                            <span>Personal</span>
                           </button>
                         </>
                       ) : (
-                        <div className="text-right font-mono-data tabular-nums">
-                          <div className="text-xs font-semibold text-[#103c60] dark:text-[#f1f5f9]">
-                            {tx.classificationStatus === 'NON_BUSINESS'
-                              ? 'Ksh 0 (excluded)'
-                              : formatKes(businessContribution)}
+                        <div className="flex items-center gap-3">
+                          <div className="text-right font-mono-data tabular-nums">
+                            <div className="text-xs font-bold text-[#103c60] dark:text-[#f1f5f9]">
+                              {tx.classificationStatus === 'INTERNAL_TRANSFER'
+                                ? 'Ksh 0 (transfer)'
+                                : tx.classificationStatus === 'NON_BUSINESS'
+                                ? 'Ksh 0 (excluded)'
+                                : formatKes(contribution)}
+                            </div>
+                            <div className="text-[11px] text-[#64748b] dark:text-[#94a3b8]">
+                              Net Impact
+                            </div>
                           </div>
-                          <div className="text-[11px] text-[#64748b] dark:text-[#94a3b8]">
-                            Balance impact
-                          </div>
+
+                          {onCorrectClassification && (
+                            <button
+                              type="button"
+                              onClick={() => openModal(tx, 'correction')}
+                              title="Correct or reclassify transaction"
+                              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -722,176 +867,334 @@ export function TransactionsView({
         </section>
       )}
 
-      {/* Shared Classification Action Dialog */}
+      {/* Action Dialog Modal */}
       {modalTarget && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Classify financial transaction"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-xs"
         >
-          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0b192c] border border-[#103c60]/15 dark:border-[#43b1d4]/25 shadow-xl p-6 space-y-5">
+          <div className="w-full max-w-lg rounded-2xl bg-white dark:bg-[#0b192c] border border-[#103c60]/15 dark:border-[#43b1d4]/25 shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <div className="text-xs font-medium text-[#64748b] dark:text-[#94a3b8]">
-                  {formatKes(modalTarget.tx.amount)} ·{' '}
-                  {modalTarget.tx.referenceCode || modalTarget.tx.clientEventId || 'Captured transaction'}
+                <div className="text-xs font-semibold text-[#14558a] dark:text-[#43b1d4]">
+                  {formatKes(modalTarget.tx.amount)} · Ref: {modalTarget.tx.referenceCode || modalTarget.tx.id.slice(0, 8)}
                 </div>
                 <h2 className="mt-1 font-display text-lg font-bold text-[#103c60] dark:text-[#f1f5f9]">
-                  {modalTarget.mode === 'product'
-                    ? 'Link Transaction to Product'
-                    : modalTarget.mode === 'service'
-                    ? 'Link Transaction to Service'
-                    : 'Remove From Business Transactions'}
+                  {modalTarget.mode === 'product' && 'Link Transaction to Product Sale'}
+                  {modalTarget.mode === 'service' && 'Link Transaction to Service Revenue'}
+                  {modalTarget.mode === 'expense' && 'Classify as Business Operating Expense'}
+                  {modalTarget.mode === 'transfer' && 'Internal Account-to-Account Transfer'}
+                  {modalTarget.mode === 'correction' && 'Correct / Reclassify Transaction'}
+                  {modalTarget.mode === 'non_business' && 'Exclude as Personal / Non-Business'}
                 </h2>
               </div>
-
               <button
                 type="button"
                 onClick={() => setModalTarget(null)}
-                aria-label="Close classification dialog"
-                className="p-1.5 rounded-lg text-[#64748b] hover:text-[#103c60] dark:hover:text-[#f1f5f9] cursor-pointer"
+                className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            {/* Mode Switcher */}
-            <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#07111e]">
-              {(
-                [
-                  { id: 'product', label: 'Product' },
-                  { id: 'service', label: 'Service' },
-                  { id: 'non_business', label: 'Non-Business' },
-                ] as { id: ClassificationModalMode; label: string }[]
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setModalTarget({ ...modalTarget, mode: m.id })}
-                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    modalTarget.mode === m.id
-                      ? 'bg-white dark:bg-[#132945] text-[#103c60] dark:text-[#f1f5f9] shadow-xs'
-                      : 'text-[#64748b] dark:text-[#94a3b8]'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+            {/* EXPENSE FORM */}
+            {modalTarget.mode === 'expense' && (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                    Expense Category *
+                  </label>
+                  <select
+                    value={expenseCategory}
+                    onChange={(e) => setExpenseCategory(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+                  >
+                    {EXPENSE_CATEGORIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                  </select>
+                </div>
 
+                <div>
+                  <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                    Payee Name / Supplier *
+                  </label>
+                  <input
+                    type="text"
+                    value={expensePayee}
+                    onChange={(e) => setExpensePayee(e.target.value)}
+                    placeholder="e.g. Kenya Power, Landlord, Supplier"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                    Description / Purpose
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={expenseDescription}
+                    onChange={(e) => setExpenseDescription(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+                  />
+                </div>
+
+                <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 text-xs text-rose-800 dark:text-rose-300">
+                  This outflow of {formatKes(modalTarget.tx.amount)} will be recorded in <strong>public.business_expenses</strong> and deducted from the net business balance.
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalTarget(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSubmitExpense}
+                    className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Record Business Expense
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* INTERNAL TRANSFER FORM */}
+            {modalTarget.mode === 'transfer' && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                      Source Account *
+                    </label>
+                    <select
+                      value={transferSource}
+                      onChange={(e) => setTransferSource(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+                    >
+                      {OPERATIONAL_ACCOUNTS.map((a) => (
+                        <option key={a.code} value={a.code}>{a.name}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                      Destination Account *
+                    </label>
+                    <select
+                      value={transferDest}
+                      onChange={(e) => setTransferDest(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+                    >
+                      {OPERATIONAL_ACCOUNTS.map((a) => (
+                        <option key={a.code} value={a.code}>{a.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                    Transfer Notes
+                  </label>
+                  <input
+                    type="text"
+                    value={transferNotes}
+                    onChange={(e) => setTransferNotes(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+                  />
+                </div>
+
+                <div className="p-3 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/40 text-xs text-purple-900 dark:text-purple-300 space-y-1">
+                  <div className="font-semibold">Accounting Invariant:</div>
+                  <p>
+                    Transfers between business accounts (e.g. <strong>Pochi → M-Pesa</strong> or <strong>M-Pesa → Co-op Bank</strong>) represent internal liquidity movements and will <strong>NOT</strong> affect business income, expenditure, or taxable profit totals.
+                  </p>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalTarget(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSubmitTransfer}
+                    className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Confirm Internal Transfer
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* CORRECTION / RECLASSIFICATION FORM */}
+            {modalTarget.mode === 'correction' && (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                    New Classification Target *
+                  </label>
+                  <select
+                    value={correctionTargetType}
+                    onChange={(e) => setCorrectionTargetType(e.target.value as any)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+                  >
+                    <option value="matched_sale">Business Income (Product Sale)</option>
+                    <option value="service">Business Income (Service Revenue)</option>
+                    <option value="expense">Business Expenditure (Operating Expense)</option>
+                    <option value="internal_transfer">Internal Account-to-Account Transfer</option>
+                    <option value="personal_excluded">Personal / Non-Business</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                    Audit Justification / Correction Reason *
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={correctionReason}
+                    onChange={(e) => setCorrectionReason(e.target.value)}
+                    placeholder="e.g. Inflow was a float sweep from Pochi, not a retail product sale."
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9] focus:outline-none focus:ring-2 focus:ring-[#43b1d4]"
+                  />
+                </div>
+
+                <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 text-xs text-amber-900 dark:text-amber-300">
+                  All prior ledger postings and inventory links will be rolled back cleanly and recorded in <strong>public.financial_event_corrections</strong>.
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalTarget(null)}
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSubmitCorrection}
+                    className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    Submit Audited Correction
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PRODUCT SALE FORM */}
             {modalTarget.mode === 'product' && (
               <div className="space-y-4">
-                <div className="flex items-center gap-2 text-xs">
+                <div className="flex rounded-xl bg-slate-100 dark:bg-[#081220] p-1 border border-slate-200 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={() => setProductLinkMode('new_sale')}
-                    className={`flex-1 py-2 px-3 rounded-xl border font-medium cursor-pointer ${
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                       productLinkMode === 'new_sale'
-                        ? 'border-[#14558a] dark:border-[#43b1d4] bg-[#14558a]/8 dark:bg-[#43b1d4]/12 text-[#103c60] dark:text-[#f1f5f9]'
-                        : 'border-slate-200 dark:border-slate-700 text-[#64748b]'
+                        ? 'bg-white dark:bg-[#14558a] text-[#103c60] dark:text-white shadow-xs'
+                        : 'text-slate-500'
                     }`}
                   >
-                    Create New Sale
+                    New Sale &amp; Inventory Deduction
                   </button>
                   <button
                     type="button"
                     onClick={() => setProductLinkMode('existing_sale')}
-                    className={`flex-1 py-2 px-3 rounded-xl border font-medium cursor-pointer ${
+                    className={`flex-1 py-1.5 rounded-lg text-xs font-semibold cursor-pointer ${
                       productLinkMode === 'existing_sale'
-                        ? 'border-[#14558a] dark:border-[#43b1d4] bg-[#14558a]/8 dark:bg-[#43b1d4]/12 text-[#103c60] dark:text-[#f1f5f9]'
-                        : 'border-slate-200 dark:border-slate-700 text-[#64748b]'
+                        ? 'bg-white dark:bg-[#14558a] text-[#103c60] dark:text-white shadow-xs'
+                        : 'text-slate-500'
                     }`}
                   >
-                    Associate Existing Sale ({unlinkedSales.length})
+                    Link To Existing Sale
                   </button>
                 </div>
 
                 {productLinkMode === 'new_sale' ? (
                   <>
-                    <div className="space-y-1.5">
-                      <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1]">
-                        Find &amp; Select Product
+                    <div>
+                      <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                        Select Product *
                       </label>
                       <input
-                        type="search"
+                        type="text"
                         value={productSearch}
                         onChange={(e) => setProductSearch(e.target.value)}
-                        placeholder="Filter products..."
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs"
+                        placeholder="Search product name..."
+                        className="w-full mb-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-[#081220] border border-slate-200 dark:border-slate-700 text-xs"
                       />
                       <select
                         value={selectedProductId}
                         onChange={(e) => {
                           setSelectedProductId(e.target.value);
-                          const p = products.find((item) => String(item.id) === e.target.value);
-                          if (p && p.sellPrice > 0) {
-                            setProductUnitPrice(String(p.sellPrice));
-                          }
+                          const p = products.find((prod) => String(prod.id) === e.target.value);
+                          if (p) setProductUnitPrice(String(p.sellPrice));
                         }}
-                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9]"
                       >
-                        <option value="">-- Select a product --</option>
                         {filteredProducts.map((p) => (
-                          <option key={p.id} value={String(p.id)}>
-                            {p.name} · Stock: {p.stockQty} · {formatKes(p.sellPrice)}
+                          <option key={p.id} value={p.id}>
+                            {p.name} · Stock: {p.stockQty} · Sell: Ksh {p.sellPrice}
                           </option>
                         ))}
                       </select>
-                      {selectedProductObj && (
-                        <div className="text-[11px] text-[#64748b] dark:text-[#94a3b8] font-mono-data tabular-nums">
-                          Available stock: {selectedProductObj.stockQty} · Catalogue price: {formatKes(selectedProductObj.sellPrice)}
-                        </div>
-                      )}
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                          Quantity
+                        <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                          Quantity Sold
                         </label>
                         <input
                           type="number"
-                          min={1}
+                          min="1"
                           value={productQty}
                           onChange={(e) => setProductQty(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs font-mono-data tabular-nums"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9]"
                         />
                       </div>
                       <div>
-                        <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                          Unit Sell Price (Ksh)
+                        <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                          Unit Selling Price (Ksh)
                         </label>
                         <input
                           type="number"
-                          min={1}
-                          step="0.01"
+                          min="0"
                           value={productUnitPrice}
                           onChange={(e) => setProductUnitPrice(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs font-mono-data tabular-nums"
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9]"
                         />
                       </div>
                     </div>
                   </>
                 ) : (
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1]">
-                      Select Unlinked Existing Sale (No stock double-deduction)
+                  <div>
+                    <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                      Choose Unlinked Sales Record
                     </label>
                     {unlinkedSales.length === 0 ? (
-                      <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-3 text-xs text-[#64748b]">
-                        No unlinked recent sales found. Switch to Create New Sale to record and link one atomically.
-                      </div>
+                      <p className="text-xs text-slate-500 py-2">No unlinked sales found in recent records.</p>
                     ) : (
                       <select
                         value={selectedExistingSaleId}
                         onChange={(e) => setSelectedExistingSaleId(e.target.value)}
-                        className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9]"
                       >
-                        <option value="">-- Select an existing sale --</option>
+                        <option value="">Select a sale...</option>
                         {unlinkedSales.map((s) => (
-                          <option key={s.saleId} value={String(s.saleId)}>
-                            Sale #{s.saleId} · {s.productName} × {s.qtySold} · {formatKes(s.totalPrice)}
+                          <option key={s.saleId} value={s.saleId}>
+                            Sale #{s.saleId} · {s.productName} ({s.qtySold}x) · Ksh {s.totalPrice} · {s.saleDate.slice(0, 10)}
                           </option>
                         ))}
                       </select>
@@ -899,179 +1202,138 @@ export function TransactionsView({
                   </div>
                 )}
 
-                <div>
-                  <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                    Note (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={productNote}
-                    onChange={(e) => setProductNote(e.target.value)}
-                    placeholder="Optional sale note"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs"
-                  />
-                </div>
-
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setModalTarget(null)}
-                    className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium text-[#64748b] hover:text-[#103c60] cursor-pointer"
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
-                    disabled={
-                      busyEventId === modalTarget.tx.id ||
-                      (productLinkMode === 'new_sale'
-                        ? !selectedProductId
-                        : !selectedExistingSaleId)
-                    }
                     onClick={handleSubmitProduct}
-                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#14558a] hover:bg-[#103c60] dark:bg-[#43b1d4] dark:hover:bg-[#348fc2] text-white dark:text-[#060d18] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
                   >
-                    {busyEventId === modalTarget.tx.id
-                      ? 'Saving...'
-                      : productLinkMode === 'existing_sale'
-                      ? 'Link Existing Sale'
-                      : 'Confirm Sale & Link'}
+                    Record Product Income
                   </button>
                 </div>
               </div>
             )}
 
+            {/* SERVICE FORM */}
             {modalTarget.mode === 'service' && (
               <div className="space-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                    Service Type
+                  <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                    Service Operation *
                   </label>
                   <select
                     value={serviceType}
-                    onChange={(e) => setServiceType(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs"
+                    onChange={(e) => {
+                      setServiceType(e.target.value);
+                      const s = SERVICE_OPERATION_OPTIONS.find((opt) => opt.code === e.target.value);
+                      if (s) setServiceUnitPrice(String(s.defaultUnitPrice));
+                    }}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs text-[#103c60] dark:text-[#f1f5f9]"
                   >
-                    {SERVICE_OPERATION_OPTIONS.map((opt) => (
-                      <option key={opt.code} value={opt.code}>
-                        {opt.label} ({opt.unitLabel})
-                      </option>
+                    {SERVICE_OPERATION_OPTIONS.map((s) => (
+                      <option key={s.code} value={s.code}>{s.label}</option>
                     ))}
                   </select>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-3 gap-2">
                   <div>
-                    <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                      Qty ({selectedServiceOption.unitLabel})
+                    <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                      Units / Pages
                     </label>
                     <input
                       type="number"
-                      min={1}
+                      min="1"
                       value={serviceQty}
                       onChange={(e) => setServiceQty(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs font-mono-data tabular-nums"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                      Unit Price
+                    <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                      Unit Price (Ksh)
                     </label>
                     <input
                       type="number"
-                      min={0}
-                      step="0.01"
+                      min="0"
                       value={serviceUnitPrice}
                       onChange={(e) => setServiceUnitPrice(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs font-mono-data tabular-nums"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                      Discount
+                    <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                      Discount (Ksh)
                     </label>
                     <input
                       type="number"
-                      min={0}
-                      step="0.01"
+                      min="0"
                       value={serviceDiscount}
                       onChange={(e) => setServiceDiscount(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs font-mono-data tabular-nums"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs"
                     />
                   </div>
-                </div>
-
-                <div className="text-xs text-[#334155] dark:text-[#cbd5e1] font-mono-data tabular-nums">
-                  Net service amount: <strong className="text-[#103c60] dark:text-[#f1f5f9]">{formatKes(computedServiceNet)}</strong> (links existing payment without duplicate record)
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                    Note (optional)
-                  </label>
-                  <input
-                    type="text"
-                    value={serviceNote}
-                    onChange={(e) => setServiceNote(e.target.value)}
-                    placeholder="Customer or service detail"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs"
-                  />
                 </div>
 
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setModalTarget(null)}
-                    className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium text-[#64748b] hover:text-[#103c60] cursor-pointer"
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
-                    disabled={busyEventId === modalTarget.tx.id}
                     onClick={handleSubmitService}
-                    className="min-h-[40px] px-4 py-2 rounded-xl bg-[#14558a] hover:bg-[#103c60] dark:bg-[#43b1d4] dark:hover:bg-[#348fc2] text-white dark:text-[#060d18] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
                   >
-                    {busyEventId === modalTarget.tx.id ? 'Linking...' : 'Confirm Service Link'}
+                    Record Service Revenue
                   </button>
                 </div>
               </div>
             )}
 
+            {/* NON-BUSINESS FORM */}
             {modalTarget.mode === 'non_business' && (
               <div className="space-y-4">
-                <p className="text-xs leading-relaxed text-[#475569] dark:text-[#cbd5e1]">
-                  This excludes the transaction from the Business Balance and financial totals while preserving the original captured payment record and immutable classification history for auditability.
-                </p>
-
                 <div>
-                  <label className="block text-xs font-medium text-[#334155] dark:text-[#cbd5e1] mb-1">
-                    Reason for Exclusion
+                  <label className="block text-xs font-medium text-[#103c60] dark:text-[#f1f5f9] mb-1">
+                    Exclusion Reason
                   </label>
                   <input
                     type="text"
                     value={nonBizReason}
                     onChange={(e) => setNonBizReason(e.target.value)}
-                    placeholder="Personal transfer, mistaken deposit, etc."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#07111e] text-xs"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#081220] border border-slate-300 dark:border-slate-700 text-xs"
                   />
                 </div>
+
+                <p className="text-xs text-slate-500">
+                  This transaction will be marked as personal/non-business and excluded from all business balance calculations. The raw record and evidence will remain preserved in the audit log.
+                </p>
 
                 <div className="flex justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setModalTarget(null)}
-                    className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-medium text-[#64748b] hover:text-[#103c60] cursor-pointer"
+                    className="px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="button"
-                    disabled={busyEventId === modalTarget.tx.id}
                     onClick={handleSubmitNonBusiness}
-                    className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 dark:bg-slate-200 dark:hover:bg-white text-white dark:text-slate-900 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
                   >
-                    {busyEventId === modalTarget.tx.id ? 'Updating...' : 'Remove From Business Records'}
+                    Confirm Exclusion
                   </button>
                 </div>
               </div>

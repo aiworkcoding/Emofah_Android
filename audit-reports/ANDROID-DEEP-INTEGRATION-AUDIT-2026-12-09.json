@@ -1,0 +1,463 @@
+{
+  "audit_metadata": {
+    "audit_name": "EMOFAH ANDROID DEEP BACKEND, AUTHENTICATION & FINANCIAL INTEGRATION AUDIT",
+    "audit_date": "2026-12-09",
+    "auditor_role": "Senior Android, Kotlin, Supabase, PostgreSQL & Financial Systems Integration Auditor",
+    "application_slug": "ANDROID",
+    "verdict": "ARCHITECTURALLY DIVERGENT & CRITICALLY BLOCKED IN PRODUCTION",
+    "previous_verdict_refuted": "MOSTLY ALIGNED",
+    "backend_reference": "EMOFAH_Complete_Backend_Truth_Mirror_and_Matrix_2026-12-08.json",
+    "supabase_project_id": "nbmmfdiqywmkjaltezro",
+    "postgres_version": "17.6"
+  },
+  "inspected_source_paths": [
+    "android/app/src/main/AndroidManifest.xml",
+    "android/app/build.gradle.kts",
+    "android/build.gradle.kts",
+    "android/app/src/main/java/com/emofah/agencies/MainActivity.kt",
+    "android/app/src/main/java/com/emofah/agencies/EmofahApplication.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/SupabaseConfig.kt",
+    "android/app/src/main/java/com/emofah/agencies/auth/SupabaseAuthClient.kt",
+    "android/app/src/main/java/com/emofah/agencies/auth/AuthSessionRepository.kt",
+    "android/app/src/main/java/com/emofah/agencies/auth/AuthTokenStorage.kt",
+    "android/app/src/main/java/com/emofah/agencies/auth/AuthSessionModels.kt",
+    "android/app/src/main/java/com/emofah/agencies/auth/RolePermissions.kt",
+    "android/app/src/main/java/com/emofah/agencies/financial/SupabaseFinancialEventClient.kt",
+    "android/app/src/main/java/com/emofah/agencies/financial/SupabaseTransactionClassificationClient.kt",
+    "android/app/src/main/java/com/emofah/agencies/financial/SharedTransactionSyncRepository.kt",
+    "android/app/src/main/java/com/emofah/agencies/financial/SharedTransactionModels.kt",
+    "android/app/src/main/java/com/emofah/agencies/financial/MpesaMessageParser.kt",
+    "android/app/src/main/java/com/emofah/agencies/financial/MpesaMonitoringRepository.kt",
+    "android/app/src/main/java/com/emofah/agencies/financial/MpesaSmsReceiver.kt",
+    "android/app/src/main/java/com/emofah/agencies/notifications/EmofahNotificationManager.kt",
+    "android/app/src/main/java/com/emofah/agencies/notifications/NotificationModelsAndPrefs.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/local/EmofahDatabase.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/local/entities/FinancialAndSyncEntities.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/local/entities/ProductEntities.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/local/entities/SalesAndDraftEntities.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/local/dao/EmofahDaos.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/sync/SyncQueueProcessor.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/sync/ConflictManager.kt",
+    "android/app/src/main/java/com/emofah/agencies/data/sync/EmofahSyncWorker.kt",
+    "android/app/src/main/java/com/emofah/agencies/ui/screens/AuthAccountDialog.kt",
+    "android/app/src/main/java/com/emofah/agencies/ui/screens/MoneyScreen.kt",
+    "src/services/supabaseConfig.ts",
+    "src/services/financialTransactions.ts",
+    "src/services/financialBalance.ts",
+    "supabase/COMPLETE_EMOFAH_BACKEND_SETUP.sql",
+    "supabase/migrations/20261113_foundational_schema.sql",
+    "supabase/migrations/20261114_financial_events_table.sql",
+    "supabase/migrations/20261116_record_android_financial_event_rpc.sql",
+    "supabase/migrations/20261122_shared_transaction_classification.sql"
+  ],
+  "findings": [
+    {
+      "id": "FINDING-AUTH-01",
+      "title": "Google Sign-In Fails Due to Malformed Web Client ID",
+      "severity": "CRITICAL",
+      "classification": "VERIFIED",
+      "evidence": {
+        "file": "android/app/src/main/java/com/emofah/agencies/MainActivity.kt",
+        "lines": "2097-2100",
+        "code_snippet": "val googleIdOption = com.google.android.libraries.identity.googleid.GetGoogleIdOption.Builder().setServerClientId(\"345557228095-apps.googleusercontent.com\").setFilterByAuthorizedAccounts(false).build()"
+      },
+      "root_cause": "The serverClientId is missing the alphanumeric client hash. '345557228095' is the project number, not a valid OAuth 2.0 Web Client ID.",
+      "impact": "CredentialManager fails immediately with DeveloperError / ProviderConfigurationException. Google Sign-In is 100% broken on Android.",
+      "remediation": "Provide valid Web Client ID in build.gradle.kts / local.properties and update MainActivity.kt."
+    },
+    {
+      "id": "FINDING-AUTH-02",
+      "title": "Missing Android OAuth Client Registration in Google Cloud Console",
+      "severity": "HIGH",
+      "classification": "LIKELY",
+      "evidence": {
+        "package_name": "com.emofah.agencies",
+        "build_gradle": "android/app/build.gradle.kts:36, 79-94"
+      },
+      "root_cause": "CredentialManager requires an Android Client ID matching package 'com.emofah.agencies' and signing SHA-1 in the same GCP project as the Web Client ID.",
+      "impact": "Google Identity Services blocks ID token minting to unverified Android callers.",
+      "remediation": "Register Android Client in Google Cloud Console with debug/release SHA-1 fingerprints."
+    },
+    {
+      "id": "FINDING-AUTH-03",
+      "title": "Missing Deep Link Intent Filters in Android Manifest",
+      "severity": "HIGH",
+      "classification": "VERIFIED",
+      "evidence": {
+        "file": "android/app/src/main/AndroidManifest.xml",
+        "lines": "39-48"
+      },
+      "root_cause": "MainActivity declares only MAIN/LAUNCHER. No VIEW/BROWSABLE intent filter, custom scheme, or App Links.",
+      "impact": "Browser OAuth callbacks, magic links, and external redirects cannot be intercepted by the Android app.",
+      "remediation": "Add intent-filter with action VIEW, categories DEFAULT/BROWSABLE, and custom scheme emofah://auth-callback."
+    },
+    {
+      "id": "FINDING-AUTH-04",
+      "title": "Email OTP Verification Delivers Hyperlink Instead of Numeric Token",
+      "severity": "CRITICAL",
+      "classification": "VERIFIED",
+      "evidence": {
+        "client_call": "android/app/src/main/java/com/emofah/agencies/auth/SupabaseAuthClient.kt:65-70",
+        "ui_expectation": "android/app/src/main/java/com/emofah/agencies/ui/screens/AuthAccountDialog.kt:419, 444-454",
+        "verify_call": "android/app/src/main/java/com/emofah/agencies/auth/SupabaseAuthClient.kt:120-125"
+      },
+      "root_cause": "Supabase default Magic Link template renders {{.ConfirmationURL}} (link) rather than {{.Token}} (numeric OTP). Android UI expects 6 digits.",
+      "impact": "Users receive an email with a clickable link but no code. Clicking link redirects in browser while Android app hangs waiting for digits.",
+      "remediation": "Update Supabase Dashboard -> Auth -> Email Templates -> Magic Link to render {{.Token}}."
+    },
+    {
+      "id": "FINDING-FIN-01",
+      "title": "Complete Financial Table Segregation Between Android and Desktop",
+      "severity": "CRITICAL",
+      "classification": "VERIFIED",
+      "evidence": {
+        "android_rpc": "android/app/src/main/java/com/emofah/agencies/financial/SupabaseFinancialEventClient.kt:30",
+        "android_table": "public.android_financial_events",
+        "desktop_tables": [
+          "public.financial_events",
+          "public.money_movements"
+        ],
+        "truth_mirror_triggers": "backend_truth_mirror_v3_1: 0 triggers bridge the tables",
+        "truth_mirror_routines": "backend_truth_mirror_v3_1: 0 routines bridge the tables"
+      },
+      "root_cause": "Android writes to android_financial_events. Desktop reads from financial_events and money_movements. There is zero database replication or bridging.",
+      "impact": "Desktop cannot see, reconcile, or audit any financial transactions or money movements recorded on Android.",
+      "remediation": "Bridge Android events into public.financial_events via DB trigger or update Android RPC to call ingest_and_evaluate_financial_event."
+    },
+    {
+      "id": "FINDING-FIN-02",
+      "title": "Transfers Between Pochi, M-Pesa, and Co-op Cannot Be Classified as Internal Transfers",
+      "severity": "CRITICAL",
+      "classification": "VERIFIED",
+      "evidence": {
+        "enum_file": "android/app/src/main/java/com/emofah/agencies/financial/SharedTransactionModels.kt:8-27",
+        "parser_file": "android/app/src/main/java/com/emofah/agencies/financial/MpesaMessageParser.kt:182-202",
+        "backend_support": "public.internal_transfers & resolve_financial_event('internal_transfer')"
+      },
+      "root_cause": "ClassificationState lacks INTERNAL_TRANSFER. MpesaMessageParser treats Paybill/Send Money as OUTFLOW and Received as INFLOW. Android UI lacks source/destination account selectors.",
+      "impact": "Transfers corrupt revenue/expenses or are marked Non-Business, distorting cash reconciliation.",
+      "remediation": "Add INTERNAL_TRANSFER enum, source/dest accounts in UI, and call resolve_financial_event('internal_transfer')."
+    },
+    {
+      "id": "FINDING-FIN-03",
+      "title": "Business Outflows Cannot Be Classified as Business Expenses",
+      "severity": "HIGH",
+      "classification": "VERIFIED",
+      "evidence": {
+        "enum_file": "android/app/src/main/java/com/emofah/agencies/financial/SharedTransactionModels.kt:8-27",
+        "client_methods": "android/app/src/main/java/com/emofah/agencies/financial/SupabaseTransactionClassificationClient.kt:115-190",
+        "ui_file": "android/app/src/main/java/com/emofah/agencies/MainActivity.kt:1606-1644"
+      },
+      "root_cause": "Android supports classifying transactions only as PRODUCT, SERVICE, or NON_BUSINESS. There is no BUSINESS_EXPENSE classification RPC or UI action on Android.",
+      "impact": "Cashiers and managers cannot classify operational expenses (rent, utilities, stock purchases) paid via M-Pesa.",
+      "remediation": "Add BUSINESS_EXPENSE enum, classifyAsExpense RPC client method, and integrate with public.business_expenses."
+    },
+    {
+      "id": "FINDING-FIN-04",
+      "title": "Outflow Fallback Targets Non-Existent 'expenses' Table",
+      "severity": "HIGH",
+      "classification": "VERIFIED",
+      "evidence": {
+        "file": "android/app/src/main/java/com/emofah/agencies/financial/SupabaseFinancialEventClient.kt",
+        "lines": "93",
+        "code": "conn = (URL(\"$baseUrl/rest/v1/expenses\").openConnection() as HttpURLConnection)",
+        "schema_mirror": "public.expenses table does not exist in PostgreSQL schema"
+      },
+      "root_cause": "The migration 20261114_financial_events_table.sql claimed to create expenses, but omitted it. SupabaseFinancialEventClient calls a nonexistent endpoint.",
+      "impact": "Fallback always fails with HTTP 404 relation 'public.expenses' does not exist.",
+      "remediation": "Direct expense recording to public.business_expenses or resolve_financial_event('expense')."
+    },
+    {
+      "id": "FINDING-NOTIF-01",
+      "title": "Zero Remote Push Notification Infrastructure (No FCM)",
+      "severity": "CRITICAL",
+      "classification": "VERIFIED",
+      "evidence": {
+        "gradle": "android/app/build.gradle.kts:175-219 (No firebase-messaging)",
+        "manifest": "android/app/src/main/AndroidManifest.xml (No FirebaseMessagingService)",
+        "backend": "Zero tables for device FCM token registration"
+      },
+      "root_cause": "Android application contains zero push notification libraries, configuration, or token handling.",
+      "impact": "Android users never receive automatic notifications when orders arrive or stock runs low in the background.",
+      "remediation": "Add Firebase Messaging SDK, register device push tokens in Supabase, and trigger via Edge Functions."
+    },
+    {
+      "id": "FINDING-NOTIF-02",
+      "title": "Zero Supabase Realtime Listeners in Android Application",
+      "severity": "HIGH",
+      "classification": "VERIFIED",
+      "evidence": {
+        "codebase_search": "grep -rn 'realtime' android/ returns 0 matches"
+      },
+      "root_cause": "Android does not implement Phoenix WebSockets or Supabase Realtime client.",
+      "impact": "Orders, status changes, and notifications update only when manually polled or refreshed.",
+      "remediation": "Implement Realtime WebSocket client or rely on FCM push alerts to trigger sync."
+    },
+    {
+      "id": "FINDING-NOTIF-03",
+      "title": "Backend Notification Role Routing Disconnected from Android Staff Roles",
+      "severity": "MEDIUM",
+      "classification": "VERIFIED",
+      "evidence": {
+        "backend_function": "public.dispatch_notification routes to public.user_profiles.role_id ('super_admin', 'manager')",
+        "android_roles": "public.android_staff_roles ('CASHIER', 'STORE_MANAGER', 'OWNER_MANAGER')"
+      },
+      "root_cause": "dispatch_notification routes notifications based on user_profiles, whereas Android staff accounts are tracked in android_staff_roles.",
+      "impact": "Backend notifications generated by automation rules fail to match Android staff as eligible recipients.",
+      "remediation": "Unify role identifiers across user_profiles and android_staff_roles."
+    },
+    {
+      "id": "FINDING-SEC-01",
+      "title": "27 Public Tables Have Row-Level Security Enabled with Zero Policies",
+      "severity": "HIGH",
+      "classification": "VERIFIED",
+      "evidence": {
+        "truth_mirror": "backend_truth_mirror_v3_1: 29_tables_with_rls_but_no_policies (27 public tables)"
+      },
+      "root_cause": "RLS was enabled via ALTER TABLE ... ENABLE ROW LEVEL SECURITY but CREATE POLICY statements were omitted.",
+      "impact": "Direct REST queries are rejected with default-deny; operations succeed only via SECURITY DEFINER RPCs.",
+      "remediation": "Add explicit authenticated read/write policies or document strict SECURITY DEFINER encapsulation."
+    },
+    {
+      "id": "FINDING-SEC-02",
+      "title": "Public Write and Delete Access on Storage Bucket 'product-images'",
+      "severity": "CRITICAL",
+      "classification": "VERIFIED",
+      "evidence": {
+        "truth_mirror": "backend_truth_mirror_v3_1: 08_rls_policies",
+        "policies": [
+          {
+            "name": "Allow Admin Uploads",
+            "cmd": "INSERT",
+            "roles": [
+              "public"
+            ]
+          },
+          {
+            "name": "Allow Admin Updates",
+            "cmd": "UPDATE",
+            "roles": [
+              "public"
+            ]
+          },
+          {
+            "name": "Allow Admin Deletes",
+            "cmd": "DELETE",
+            "roles": [
+              "public"
+            ]
+          }
+        ]
+      },
+      "root_cause": "Storage policies named 'Admin' were inadvertently granted to PostgreSQL role 'public' without authentication checks.",
+      "impact": "Any anonymous user with the anon key can delete, overwrite, or deface all product reference photos.",
+      "remediation": "Alter storage policies to restrict INSERT, UPDATE, and DELETE to 'authenticated' staff."
+    },
+    {
+      "id": "FINDING-SEC-03",
+      "title": "32 SECURITY DEFINER Routines Lack Explicit Routine-Level search_path",
+      "severity": "MEDIUM",
+      "classification": "VERIFIED",
+      "evidence": {
+        "truth_mirror": "backend_truth_mirror_v3_1: 12_functions_rpcs_procedures (32 routines)"
+      },
+      "root_cause": "Routines created with SECURITY DEFINER omit 'SET search_path = public, pg_temp;'.",
+      "impact": "Theoretical search_path hijacking vulnerability if untrusted roles create objects in accessible schemas.",
+      "remediation": "Execute ALTER FUNCTION ... SET search_path = public, pg_temp; for all 32 routines."
+    },
+    {
+      "id": "FINDING-SEC-04",
+      "title": "12 Foreign Key Integer vs Bigint Column Type Discrepancies",
+      "severity": "MEDIUM",
+      "classification": "VERIFIED",
+      "evidence": {
+        "truth_mirror": "backend_truth_mirror_v3_1: 27_foreign_key_type_comparison (12 relations)"
+      },
+      "root_cause": "products.id and sales.id are bigint in live database, but Android migrations declared FK columns as integer.",
+      "impact": "Planner join casting overhead and potential integer overflow if primary keys exceed 2,147,483,647.",
+      "remediation": "Migrate FK columns from integer to bigint in future maintenance window."
+    }
+  ],
+  "cross_application_mismatches": {
+    "financial_event_capture": {
+      "android": "Writes to public.android_financial_events via record_android_financial_event",
+      "desktop": "Reads from public.financial_events via ingest_and_evaluate_financial_event",
+      "reconciliation_status": "COMPLETELY SEPARATED"
+    },
+    "money_movements": {
+      "android": "Zero integration with public.money_movements",
+      "desktop": "Monitors and approves public.money_movements via banking_record_money_movement",
+      "reconciliation_status": "COMPLETELY SEPARATED"
+    },
+    "classification_actions": {
+      "android": [
+        "PRODUCT",
+        "SERVICE",
+        "NON_BUSINESS"
+      ],
+      "desktop": [
+        "sale",
+        "service",
+        "expense",
+        "internal_transfer",
+        "personal_excluded"
+      ],
+      "reconciliation_status": "ANDROIDS_MODEL_DEFICIENT"
+    },
+    "realtime_publications": {
+      "android_financial_events": "In publication supabase_realtime",
+      "financial_events": "NOT in publication supabase_realtime",
+      "desktop_subscription": "Desktop attempts to subscribe to financial_events which is not published",
+      "reconciliation_status": "MISMATCHED"
+    }
+  },
+  "remediation_priorities": [
+    {
+      "phase": "Phase 1 - P0 Immediate",
+      "items": [
+        "Fix Google Web Client ID in Android BuildConfig & MainActivity.kt",
+        "Register Android package com.emofah.agencies & SHA-1 in Google Cloud Console",
+        "Update Supabase Magic Link email template to render {{.Token}} instead of {{.ConfirmationURL}}",
+        "Revoke public mutation policies on storage bucket product-images"
+      ]
+    },
+    {
+      "phase": "Phase 2 - P1 Architecture",
+      "items": [
+        "Deploy DB bridge trigger synchronizing android_financial_events to public.financial_events",
+        "Add BUSINESS_EXPENSE and INTERNAL_TRANSFER to Android ClassificationState enum",
+        "Implement Android UI and RPC client methods for expense and internal transfer classification",
+        "Unify staff roles between user_profiles and android_staff_roles"
+      ]
+    },
+    {
+      "phase": "Phase 3 - P2 Reliability",
+      "items": [
+        "Provision Firebase Cloud Messaging (FCM) in Android app",
+        "Create device token registration table and webhook push dispatcher in Supabase",
+        "Apply search_path hardening to 32 SECURITY DEFINER routines",
+        "Align 12 integer FK column types to bigint"
+      ]
+    }
+  ],
+  "coverage_boundaries": {
+    "included": [
+      "Native Android Kotlin / Jetpack Compose / Room application (/android)",
+      "React 19 / TypeScript companion shell (/src)",
+      "Supabase SQL migrations and setup scripts (/supabase)",
+      "Authoritative dated PostgreSQL truth mirror and matrix (v3.1, 2026-12-08)"
+    ],
+    "excluded": [
+      "Live Supabase network execution or schema mutations",
+      "Direct queries against live production user records",
+      "Modifications to native Android code, Gradle configs, or SQL files",
+      "node_modules/, .git/, and build artifact directories"
+    ]
+  },
+  "authentication_flows": {
+    "google_oauth": {
+      "status": "DEFECTIVE",
+      "entry_point": "android/app/src/main/java/com/emofah/agencies/MainActivity.kt:2088",
+      "method": "androidx.credentials.CredentialManager.getCredential with GetGoogleIdOption",
+      "server_client_id": "345557228095-apps.googleusercontent.com (MALFORMED)",
+      "backend_endpoint": "POST /auth/v1/token?grant_type=id_token",
+      "first_failure_point": "MainActivity.kt:2098 - Malformed Web Client ID missing unique alphanumeric client hash, causing immediate CredentialManager DeveloperError"
+    },
+    "email_otp": {
+      "status": "DEFECTIVE",
+      "request_entry_point": "android/app/src/main/java/com/emofah/agencies/auth/SupabaseAuthClient.kt:65",
+      "request_endpoint": "POST /auth/v1/otp with {email, create_user: true}",
+      "verify_entry_point": "android/app/src/main/java/com/emofah/agencies/auth/SupabaseAuthClient.kt:120",
+      "verify_endpoint": "POST /auth/v1/verify with {email, token, type: email}",
+      "ui_expectation": "AuthAccountDialog.kt:419 - User prompted to enter 6-digit numeric OTP code",
+      "first_failure_point": "Supabase GoTrue default Magic Link email template uses {{.ConfirmationURL}} instead of {{.Token}}, delivering a clickable link with token_hash instead of the numeric code"
+    }
+  },
+  "financial_dependencies": {
+    "android_tables": [
+      "public.android_financial_events",
+      "public.android_financial_classification_history",
+      "public.android_financial_idempotency",
+      "public.android_audit_events"
+    ],
+    "shared_desktop_tables": [
+      "public.financial_events",
+      "public.money_movements",
+      "public.internal_transfers",
+      "public.financial_postings",
+      "public.financial_classification_rules",
+      "public.business_expenses"
+    ],
+    "bridging_status": "ZERO database triggers, views, or replication routines connect android_financial_events to public.financial_events or public.money_movements"
+  },
+  "classification_capabilities": {
+    "supported_by_android": [
+      {
+        "action": "BUSINESS_PRODUCT",
+        "rpc": "classify_financial_transaction_as_product",
+        "status": "FUNCTIONAL_LOCAL_ONLY"
+      },
+      {
+        "action": "BUSINESS_SERVICE",
+        "rpc": "classify_financial_transaction_as_service",
+        "status": "FUNCTIONAL_LOCAL_ONLY"
+      },
+      {
+        "action": "NON_BUSINESS",
+        "rpc": "classify_financial_transaction_as_non_business",
+        "status": "FUNCTIONAL_LOCAL_ONLY"
+      }
+    ],
+    "unsupported_missing_on_android": [
+      {
+        "action": "BUSINESS_EXPENSE",
+        "reason": "Missing from ClassificationState enum, missing from UI, no Android RPC client method, fallback calls nonexistent public.expenses table"
+      },
+      {
+        "action": "INTERNAL_TRANSFER",
+        "reason": "Missing from ClassificationState enum, missing from UI, no source/destination account selectors, zero integration with public.internal_transfers"
+      }
+    ]
+  },
+  "money_movement_contracts": {
+    "android_contract": "record_android_financial_event",
+    "desktop_contracts": [
+      "public.financial_events",
+      "public.money_movements",
+      "public.banking_record_money_movement",
+      "public.banking_decide_money_movement",
+      "public.ingest_and_evaluate_financial_event",
+      "public.claim_financial_event",
+      "public.resolve_financial_event",
+      "public.correct_financial_event_classification"
+    ],
+    "overlap": "NONE. Android uses none of the 8 Desktop contracts."
+  },
+  "notification_dependencies": {
+    "backend_objects": [
+      "public.notifications",
+      "public.dispatch_notification",
+      "public.notification_event_types",
+      "public.evaluate_order_event_notifications",
+      "public.evaluate_inventory_event_notifications"
+    ],
+    "android_fcm_status": "NONEXISTENT (No SDK, no manifest service, no device tokens)",
+    "android_realtime_status": "NONEXISTENT (No WebSocket connection to Supabase)",
+    "android_local_notifications": "Local only via EmofahNotificationManager triggered by SMS BroadcastReceiver or 15+ min periodic WorkManager"
+  },
+  "sql_inventory_references": {
+    "total_sql_files": 22,
+    "setup_scripts": [
+      "supabase/COMPLETE_EMOFAH_BACKEND_SETUP.sql"
+    ],
+    "migration_files_count": 21,
+    "historical_divergence": "20261113_foundational_schema.sql declared products.id serial (integer), whereas live DB uses bigint. This propagated 12 FK integer mismatches into later Android migrations.",
+    "disposition": "PRESERVE_ALL. No files deleted or modified."
+  },
+  "unverified_assumptions": [
+    "Google Cloud Console Android OAuth client ID configuration and SHA-1 certificate registration",
+    "Supabase Dashboard live Magic Link email template body string",
+    "Google Provider toggle status and authorized client ID list in Supabase Auth Dashboard",
+    "Production cron scheduling (pg_cron) for automated notification evaluations"
+  ]
+}

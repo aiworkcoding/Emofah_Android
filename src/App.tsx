@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Home, Layers, Moon, Palette, SlidersHorizontal, Sun, Smartphone, Camera, ShoppingCart, Package, DollarSign, Activity, Database } from 'lucide-react';
+import { Home, Layers, Moon, Palette, SlidersHorizontal, Sun, Smartphone, Camera, ShoppingCart, Package, DollarSign, Activity, Database, ShieldCheck } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { BrandKitView } from './components/BrandKitView';
 import { BrandMark } from './components/BrandMark';
@@ -9,6 +9,7 @@ import { WorkspaceView } from './components/WorkspaceView';
 import { AndroidHubView } from './components/AndroidHubView';
 import { ProductCatalogView } from './components/ProductCatalogView';
 import { BackendSetupView } from './components/BackendSetupView';
+import { TruthMirrorMatrixView } from './components/TruthMirrorMatrixView';
 import { PendingTransactionBanner } from './components/PendingTransactionBanner';
 import { TransactionsView, type ClassificationModalMode } from './components/TransactionsView';
 import { useSharedTransactions } from './hooks/useSharedTransactions';
@@ -58,6 +59,7 @@ const INITIAL_ITEMS: WorkspaceItem[] = [
 
 const NAV_ITEMS: { id: NavTab; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Home', icon: Home },
+  { id: 'truth-mirror', label: 'Truth Mirror', icon: ShieldCheck },
   { id: 'money', label: 'Transactions', icon: DollarSign },
   { id: 'android-hub', label: 'Android Preview', icon: Smartphone },
   { id: 'catalog', label: 'Catalogue', icon: Package },
@@ -346,6 +348,7 @@ export default function App() {
                     reducedMotion={preferences.reducedMotion}
                     summary={sharedTx.summary}
                     pendingCount={sharedTx.pendingTransactions.length}
+                    unreadNotificationCount={sharedTx.unreadNotificationCount}
                   />
                 )}
                 {activeTab === 'android-hub' && (
@@ -443,7 +446,10 @@ export default function App() {
                     }
                     onClassifyProduct={sharedTx.classifyAsProduct}
                     onClassifyService={sharedTx.classifyAsService}
+                    onClassifyExpense={sharedTx.classifyAsExpense}
+                    onClassifyInternalTransfer={sharedTx.classifyAsInternalTransfer}
                     onClassifyNonBusiness={sharedTx.classifyAsNonBusiness}
+                    onCorrectClassification={sharedTx.correctClassification}
                   />
                 )}
                 {activeTab === 'orders' && (
@@ -484,6 +490,9 @@ export default function App() {
                 )}
                 {activeTab === 'backend' && (
                   <BackendSetupView reducedMotion={preferences.reducedMotion} />
+                )}
+                {activeTab === 'truth-mirror' && (
+                  <TruthMirrorMatrixView reducedMotion={preferences.reducedMotion} />
                 )}
                 {activeTab === 'workspace' && (
                   <WorkspaceView

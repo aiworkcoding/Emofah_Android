@@ -16,3 +16,4 @@ android-sdk/
 *.aab
 *.jks
 *.keystore
+public/assets/aistudio/EMOFAH_Complete_Backend_Truth_Mirror_and_Matrix_*.json

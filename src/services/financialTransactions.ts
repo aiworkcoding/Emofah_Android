@@ -1,12 +1,30 @@
+/**
+ * Financial Transactions Service — Adapter and Bridge layer.
+ * Delegates to canonical public.financial_events via financialEventService.ts,
+ * preserving backward-compatible interfaces for legacy callers while enforcing
+ * the shared contract across Android, Desktop, and E-commerce.
+ */
+
 import {
   computeBusinessBalanceSummary,
-  normalizeClassificationStatus,
-  normalizeDirection,
   type BusinessBalanceSummary,
   type ClassificationHistoryEntry,
   type RecentSaleOption,
   type SharedFinancialTransaction,
 } from './financialBalance.ts';
+
+import {
+  claimSharedFinancialEvent,
+  correctSharedFinancialEvent,
+  fetchSharedFinancialEvents,
+  ingestSharedFinancialEvent,
+  mapFinancialEventRowToSharedTransaction,
+  resolveSharedFinancialEvent,
+  subscribeToFinancialEvents,
+  type ClassificationActionResult,
+  type RealtimeSubscriptionHandle,
+  type SharedFinancialEventsSnapshot,
+} from './financialEventService.ts';
 
 import { supabaseConfig } from './supabaseConfig.ts';
 
@@ -16,266 +34,23 @@ function supabaseHeaders(): Record<string, string> {
   return supabaseConfig.getHeaders();
 }
 
-function toNumberOrNull(value: unknown): number | null {
-  if (value === null || value === undefined || value === '') return null;
-  const num = Number(value);
-  return Number.isFinite(num) ? num : null;
-}
+export type { ClassificationActionResult, RealtimeSubscriptionHandle };
+export type SharedTransactionsSnapshot = SharedFinancialEventsSnapshot;
 
-export function mapRawEventRow(raw: Record<string, unknown>): SharedFinancialTransaction {
-  const excludesFromBalance = Boolean(raw.excludes_from_balance);
-  return {
-    id: String(raw.id || ''),
-    clientEventId: raw.client_event_id ? String(raw.client_event_id) : null,
-    eventType: String(raw.event_type || 'MPESA_SMS_EVENT'),
-    direction: normalizeDirection(raw.direction ? String(raw.direction) : 'INFLOW'),
-    amount: Number(raw.amount) || 0,
-    currency: String(raw.currency || 'KES'),
-    classificationStatus: normalizeClassificationStatus(
-      raw.classification_status ? String(raw.classification_status) : null,
-      excludesFromBalance
-    ),
-    referenceCode: raw.reference_code ? String(raw.reference_code) : null,
-    channel: raw.channel ? String(raw.channel) : null,
-    counterparty: raw.counterparty ? String(raw.counterparty) : null,
-    counterpartyAccount: raw.counterparty_account ? String(raw.counterparty_account) : null,
-    transactionCost: toNumberOrNull(raw.transaction_cost),
-    newBalance: toNumberOrNull(raw.new_balance),
-    occurredText: raw.occurred_text ? String(raw.occurred_text) : null,
-    rawEvidence: raw.raw_evidence ? String(raw.raw_evidence) : null,
-    parseStatus: raw.parse_status ? String(raw.parse_status) : null,
-    source: String(raw.source || 'ANDROID'),
-    actorId: raw.actor_id ? String(raw.actor_id) : null,
-    deviceId: raw.device_id ? String(raw.device_id) : null,
-    notes: raw.notes ? String(raw.notes) : null,
-    occurredAt: String(raw.occurred_at || raw.created_at || new Date().toISOString()),
-    createdAt: String(raw.created_at || raw.occurred_at || new Date().toISOString()),
-    updatedAt: raw.updated_at ? String(raw.updated_at) : null,
-    linkedSaleId: toNumberOrNull(raw.linked_sale_id),
-    linkedClientSaleId: raw.linked_client_sale_id ? String(raw.linked_client_sale_id) : null,
-    linkedServiceId: raw.linked_service_id ? String(raw.linked_service_id) : null,
-    linkedClientServiceId: raw.linked_client_service_id ? String(raw.linked_client_service_id) : null,
-    linkedProductId: toNumberOrNull(raw.linked_product_id),
-    linkedProductName: raw.linked_product_name ? String(raw.linked_product_name) : null,
-    linkedQuantity: toNumberOrNull(raw.linked_quantity),
-    classificationNote: raw.classification_note ? String(raw.classification_note) : null,
-    classifiedAt: raw.classified_at ? String(raw.classified_at) : null,
-    classifiedBy: raw.classified_by ? String(raw.classified_by) : null,
-    classifiedDevice: raw.classified_device ? String(raw.classified_device) : null,
-    excludesFromBalance,
-    serviceUnitPrice: toNumberOrNull(raw.service_unit_price),
-    serviceDiscountAmount: toNumberOrNull(raw.service_discount_amount),
-    serviceTotalRevenue: toNumberOrNull(raw.service_total_revenue),
-    serviceType: raw.service_type ? String(raw.service_type) : null,
-    serviceLabel: raw.service_label ? String(raw.service_label) : null,
-    saleTotalPrice: toNumberOrNull(raw.sale_total_price),
-    saleQtySold: toNumberOrNull(raw.sale_qty_sold),
-  };
-}
+export const mapRawEventRow = mapFinancialEventRowToSharedTransaction;
 
-export interface SharedTransactionsSnapshot {
-  transactions: SharedFinancialTransaction[];
-  recentSales: RecentSaleOption[];
-  history: ClassificationHistoryEntry[];
-  summary: BusinessBalanceSummary;
-  serverSummary?: BusinessBalanceSummary;
-  rpcDeployed: boolean;
-  warning?: string;
-}
-
-function parseServerBalanceSummary(raw: unknown): BusinessBalanceSummary | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  const obj = raw as Record<string, unknown>;
-  const businessBalance = toNumberOrNull(obj.business_balance);
-  if (businessBalance === null) return undefined;
-  return {
-    businessBalance,
-    businessProductNet: toNumberOrNull(obj.business_product_net) ?? 0,
-    businessProductCount: toNumberOrNull(obj.business_product_count) ?? 0,
-    businessServiceNet: toNumberOrNull(obj.business_service_net) ?? 0,
-    businessServiceCount: toNumberOrNull(obj.business_service_count) ?? 0,
-    pendingCount: toNumberOrNull(obj.pending_count) ?? 0,
-    pendingExcludedAmount: toNumberOrNull(obj.pending_excluded_amount) ?? 0,
-    nonBusinessCount: toNumberOrNull(obj.non_business_count) ?? 0,
-    nonBusinessExcludedAmount: toNumberOrNull(obj.non_business_excluded_amount) ?? 0,
-  };
-}
-
-export interface ClassificationActionResult {
-  status:
-    | 'COMMITTED'
-    | 'DUPLICATE_IGNORED'
-    | 'ALREADY_CLASSIFIED'
-    | 'REJECTED'
-    | 'ERROR';
-  message: string;
-  event?: SharedFinancialTransaction;
-}
-
+/**
+ * Fetch financial events using the canonical shared financial event service.
+ */
 export async function fetchSharedTransactions(
   limit = 150
 ): Promise<SharedTransactionsSnapshot> {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/get_financial_transactions`, {
-    method: 'POST',
-    headers: supabaseHeaders(),
-    body: JSON.stringify({ p_limit: limit, p_status_filter: null }),
-  });
-
-  if (res.ok) {
-    const data = await res.json();
-    const rawTxs: Record<string, unknown>[] = Array.isArray(data.transactions)
-      ? data.transactions
-      : [];
-    const transactions = rawTxs.map(mapRawEventRow);
-
-    const rawSales: Record<string, unknown>[] = Array.isArray(data.recent_sales)
-      ? data.recent_sales
-      : [];
-    const recentSales: RecentSaleOption[] = rawSales.map((s) => ({
-      saleId: Number(s.sale_id) || 0,
-      productId: Number(s.product_id) || 0,
-      productName: String(s.product_name || `Product #${s.product_id}`),
-      qtySold: Number(s.qty_sold) || 0,
-      totalPrice: Number(s.total_price) || 0,
-      saleDate: String(s.sale_date || ''),
-      alreadyLinkedEventId: s.already_linked_event_id ? String(s.already_linked_event_id) : null,
-    }));
-
-    const rawHistory: Record<string, unknown>[] = Array.isArray(data.history)
-      ? data.history
-      : [];
-    const history: ClassificationHistoryEntry[] = rawHistory.map((h) => ({
-      id: String(h.id || ''),
-      eventId: String(h.event_id || ''),
-      previousStatus: h.previous_status ? String(h.previous_status) : null,
-      newStatus: String(h.new_status || ''),
-      action: String(h.action || ''),
-      linkedProductId: toNumberOrNull(h.linked_product_id),
-      linkedSaleId: toNumberOrNull(h.linked_sale_id),
-      linkedServiceId: h.linked_service_id ? String(h.linked_service_id) : null,
-      note: h.note ? String(h.note) : null,
-      actorId: h.actor_id ? String(h.actor_id) : null,
-      deviceId: h.device_id ? String(h.device_id) : null,
-      metadata: (h.metadata && typeof h.metadata === 'object' ? h.metadata : {}) as Record<
-        string,
-        unknown
-      >,
-      createdAt: String(h.created_at || ''),
-    }));
-
-    const parsedServerSummary = parseServerBalanceSummary(data.summary);
-
-    return {
-      transactions,
-      recentSales,
-      history,
-      summary: parsedServerSummary ?? computeBusinessBalanceSummary(transactions),
-      serverSummary: parsedServerSummary,
-      rpcDeployed: true,
-    };
-  }
-
-  const errText = await res.text();
-  if (res.status === 404 || errText.includes('PGRST202')) {
-    return fallbackFetchRest(errText);
-  }
-  throw new Error(errText || `Supabase HTTP ${res.status}`);
+  return fetchSharedFinancialEvents(limit);
 }
 
-async function fallbackFetchRest(reason: string): Promise<SharedTransactionsSnapshot> {
-  const eventsRes = await fetch(
-    `${SUPABASE_URL}/rest/v1/android_financial_events?select=*&order=occurred_at.desc&limit=120`,
-    { headers: supabaseHeaders() }
-  );
-  if (!eventsRes.ok) {
-    throw new Error(
-      `Deploy the shared transaction classification SQL migration in Backend Setup (${reason.slice(0, 120)}).`
-    );
-  }
-  const rows: Record<string, unknown>[] = await eventsRes.json();
-  const transactions = rows.map(mapRawEventRow);
-  return {
-    transactions,
-    recentSales: [],
-    history: [],
-    summary: computeBusinessBalanceSummary(transactions),
-    rpcDeployed: false,
-    warning:
-      'Shared classification RPCs are not deployed yet. Apply migration 20261122_shared_transaction_classification.sql in Backend Setup.',
-  };
-}
-
-function makeClassificationIdempotencyKey(eventId: string, action: string): string {
-  const randomSuffix =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  return `cls-${action}-${eventId}-${randomSuffix}`;
-}
-
-async function parseClassificationRpcResponse(
-  res: Response,
-  fallbackActionLabel: string
-): Promise<ClassificationActionResult> {
-  const text = await res.text();
-  if (!res.ok) {
-    if (res.status === 404 || text.includes('PGRST202')) {
-      return {
-        status: 'ERROR',
-        message:
-          'Shared classification RPC is not deployed in Supabase yet. Run the SQL from Backend Setup first.',
-      };
-    }
-    return {
-      status: 'ERROR',
-      message: text || `Request failed (HTTP ${res.status}).`,
-    };
-  }
-
-  let data: Record<string, unknown>;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    return { status: 'ERROR', message: 'Invalid JSON response from Supabase.' };
-  }
-
-  const rpcStatus = String(data.status || '');
-  const parsedEvent =
-    data.event && typeof data.event === 'object'
-      ? mapRawEventRow(data.event as Record<string, unknown>)
-      : undefined;
-
-  if (rpcStatus === 'COMMITTED') {
-    return {
-      status: 'COMMITTED',
-      message: fallbackActionLabel,
-      event: parsedEvent,
-    };
-  }
-  if (rpcStatus === 'DUPLICATE_IGNORED') {
-    return {
-      status: 'DUPLICATE_IGNORED',
-      message: 'This classification was already recorded.',
-      event: parsedEvent,
-    };
-  }
-  if (rpcStatus === 'ALREADY_CLASSIFIED') {
-    return {
-      status: 'ALREADY_CLASSIFIED',
-      message: String(
-        data.message ||
-          `Transaction was already classified (${String(data.current_status || 'updated')}). Syncing latest state.`
-      ),
-      event: parsedEvent,
-    };
-  }
-  return {
-    status: 'REJECTED',
-    message: String(data.message || `Classification rejected (${rpcStatus || 'ERROR'}).`),
-    event: parsedEvent,
-  };
-}
-
+/**
+ * Classifies an event as a Business Product Sale.
+ */
 export async function classifyTransactionAsProduct(params: {
   eventId: string;
   productId?: number | null;
@@ -288,37 +63,25 @@ export async function classifyTransactionAsProduct(params: {
   deviceId?: string;
   idempotencyKey?: string;
 }): Promise<ClassificationActionResult> {
-  const idemKey =
-    params.idempotencyKey || makeClassificationIdempotencyKey(params.eventId, 'product');
-
-  const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/rpc/classify_financial_transaction_as_product`,
-    {
-      method: 'POST',
-      headers: supabaseHeaders(),
-      body: JSON.stringify({
-        p_event_id: params.eventId,
-        p_classification_idempotency_key: idemKey,
-        p_product_id: params.productId ?? null,
-        p_quantity: params.quantity ?? 1,
-        p_existing_sale_id: params.existingSaleId ?? null,
-        p_unit_sell_price: params.unitSellPrice ?? null,
-        p_payment_method: params.paymentMethod ?? 'MPESA',
-        p_note: params.note?.trim() || null,
-        p_actor_id: params.actorId || 'desktop_operator',
-        p_device_id: params.deviceId || 'desktop-web',
-      }),
-    }
-  );
-
-  return parseClassificationRpcResponse(
-    res,
-    params.existingSaleId
-      ? `Linked transaction to existing sale #${params.existingSaleId}.`
-      : 'Created product sale and updated inventory.'
-  );
+  return resolveSharedFinancialEvent({
+    eventId: params.eventId,
+    resolutionType: 'matched_sale',
+    details: {
+      sale_id: params.existingSaleId ?? null,
+      product_id: params.productId ?? null,
+      quantity: params.quantity ?? 1,
+      unit_price: params.unitSellPrice ?? null,
+      payment_method: params.paymentMethod || 'MPESA',
+      notes: params.note || null,
+      idempotency_key: params.idempotencyKey,
+    },
+    resolverId: params.actorId || 'desktop_operator',
+  });
 }
 
+/**
+ * Classifies an event as Business Service Revenue.
+ */
 export async function classifyTransactionAsService(params: {
   eventId: string;
   serviceType: string;
@@ -332,37 +95,89 @@ export async function classifyTransactionAsService(params: {
   deviceId?: string;
   idempotencyKey?: string;
 }): Promise<ClassificationActionResult> {
-  const idemKey =
-    params.idempotencyKey || makeClassificationIdempotencyKey(params.eventId, 'service');
-
-  const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/rpc/classify_financial_transaction_as_service`,
-    {
-      method: 'POST',
-      headers: supabaseHeaders(),
-      body: JSON.stringify({
-        p_event_id: params.eventId,
-        p_classification_idempotency_key: idemKey,
-        p_service_type: params.serviceType,
-        p_service_label: params.serviceLabel?.trim() || null,
-        p_quantity_or_duration: params.quantityOrDuration,
-        p_unit_label: params.unitLabel?.trim() || 'units',
-        p_unit_price: params.unitPrice ?? null,
-        p_discount_amount: params.discountAmount ?? 0,
-        p_consumables: [],
-        p_note: params.note?.trim() || null,
-        p_actor_id: params.actorId || 'desktop_operator',
-        p_device_id: params.deviceId || 'desktop-web',
-      }),
-    }
-  );
-
-  return parseClassificationRpcResponse(
-    res,
-    `Linked transaction to service (${params.serviceLabel || params.serviceType}).`
-  );
+  return resolveSharedFinancialEvent({
+    eventId: params.eventId,
+    resolutionType: 'service',
+    details: {
+      service_type: params.serviceType,
+      service_label: params.serviceLabel ?? params.serviceType,
+      quantity_or_duration: params.quantityOrDuration,
+      unit_label: params.unitLabel || 'units',
+      unit_price: params.unitPrice ?? null,
+      discount_amount: params.discountAmount ?? 0,
+      notes: params.note || null,
+      idempotency_key: params.idempotencyKey,
+    },
+    resolverId: params.actorId || 'desktop_operator',
+  });
 }
 
+/**
+ * Classifies an outflow as Business Expenditure (Operating Expense).
+ */
+export async function classifyTransactionAsExpense(params: {
+  eventId: string;
+  category: string;
+  subcategory?: string | null;
+  payeeName?: string | null;
+  description?: string | null;
+  amount?: number;
+  actorId?: string;
+  idempotencyKey?: string;
+}): Promise<ClassificationActionResult> {
+  return resolveSharedFinancialEvent({
+    eventId: params.eventId,
+    resolutionType: 'expense',
+    details: {
+      category: params.category,
+      subcategory: params.subcategory || null,
+      payee_name: params.payeeName || 'Vendor',
+      description: params.description || 'Business Operating Expense',
+      amount: params.amount,
+      idempotency_key: params.idempotencyKey,
+    },
+    resolverId: params.actorId || 'desktop_operator',
+  });
+}
+
+/**
+ * Classifies a movement as Internal Account-to-Account Transfer.
+ * Examples:
+ * - Pochi la Biashara -> M-Pesa Float
+ * - M-Pesa Float -> Co-op Bank
+ * Enforces that internal transfers do NOT alter business income or expenditure totals.
+ */
+export async function classifyTransactionAsInternalTransfer(params: {
+  eventId: string;
+  sourceAccount: string;
+  destinationAccount: string;
+  notes?: string | null;
+  actorId?: string;
+  idempotencyKey?: string;
+}): Promise<ClassificationActionResult> {
+  if (params.sourceAccount === params.destinationAccount) {
+    return {
+      status: 'REJECTED',
+      message: 'Source and destination accounts must be distinct.',
+    };
+  }
+
+  return resolveSharedFinancialEvent({
+    eventId: params.eventId,
+    resolutionType: 'internal_transfer',
+    details: {
+      source_account: params.sourceAccount,
+      destination_account: params.destinationAccount,
+      notes: params.notes || null,
+      idempotency_key: params.idempotencyKey,
+    },
+    resolverId: params.actorId || 'desktop_operator',
+  });
+}
+
+/**
+ * Classifies a transaction as Personal / Non-Business.
+ */
 export async function classifyTransactionAsNonBusiness(params: {
   eventId: string;
   reason?: string | null;
@@ -370,178 +185,53 @@ export async function classifyTransactionAsNonBusiness(params: {
   deviceId?: string;
   idempotencyKey?: string;
 }): Promise<ClassificationActionResult> {
-  const idemKey =
-    params.idempotencyKey || makeClassificationIdempotencyKey(params.eventId, 'nonbiz');
-
-  const res = await fetch(
-    `${SUPABASE_URL}/rest/v1/rpc/classify_financial_transaction_as_non_business`,
-    {
-      method: 'POST',
-      headers: supabaseHeaders(),
-      body: JSON.stringify({
-        p_event_id: params.eventId,
-        p_classification_idempotency_key: idemKey,
-        p_reason: params.reason?.trim() || 'Personal / non-business transaction',
-        p_actor_id: params.actorId || 'desktop_operator',
-        p_device_id: params.deviceId || 'desktop-web',
-      }),
-    }
-  );
-
-  return parseClassificationRpcResponse(
-    res,
-    'Excluded from business balance while preserving original transaction & audit log.'
-  );
-}
-
-export interface RealtimeSubscriptionHandle {
-  close: () => void;
+  return resolveSharedFinancialEvent({
+    eventId: params.eventId,
+    resolutionType: 'personal_excluded',
+    details: {
+      reason: params.reason || 'Personal / Non-Business Transaction',
+      idempotency_key: params.idempotencyKey,
+    },
+    resolverId: params.actorId || 'desktop_operator',
+  });
 }
 
 /**
- * Connects directly to Supabase Realtime Phoenix WebSocket channel for live
- * `postgres_changes` events on `public.android_financial_events`, with heartbeat
- * and bounded reconnect backoff.
+ * Reclassifies an already classified transaction with full audit trail.
+ */
+export async function correctTransactionClassification(params: {
+  eventId: string;
+  newResolutionType: 'matched_sale' | 'service' | 'expense' | 'internal_transfer' | 'personal_excluded';
+  reason: string;
+  details: Record<string, unknown>;
+  actorId?: string;
+}): Promise<ClassificationActionResult> {
+  return correctSharedFinancialEvent(params);
+}
+
+/**
+ * Optimistic concurrency lock: Claims an event for classification review.
+ */
+export async function claimTransactionForReview(
+  eventId: string,
+  claimantId: string
+): Promise<{ success: boolean; message?: string }> {
+  return claimSharedFinancialEvent(eventId, claimantId);
+}
+
+/**
+ * Connects to Supabase Realtime channel for live updates.
  */
 export function subscribeToTransactionUpdates(options: {
   onChange: () => void;
   onConnectionChange?: (connected: boolean) => void;
 }): RealtimeSubscriptionHandle {
-  if (typeof WebSocket === 'undefined') {
-    return { close: () => undefined };
-  }
-
-  let closed = false;
-  let socket: WebSocket | null = null;
-  let heartbeatTimer: number | null = null;
-  let reconnectTimer: number | null = null;
-  let refCounter = 1;
-  let reconnectAttempts = 0;
-
-  const clearTimers = () => {
-    if (heartbeatTimer !== null) {
-      window.clearInterval(heartbeatTimer);
-      heartbeatTimer = null;
-    }
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-  };
-
-  const connect = () => {
-    if (closed) return;
-    clearTimers();
-
-    const wsUrl = supabaseConfig.getRealtimeWebSocketUrl();
-
-    try {
-      socket = new WebSocket(wsUrl);
-    } catch {
-      options.onConnectionChange?.(false);
-      scheduleReconnect();
-      return;
-    }
-
-    socket.onopen = () => {
-      if (closed || !socket) return;
-      reconnectAttempts = 0;
-      const joinRef = String(refCounter++);
-      socket.send(
-        JSON.stringify({
-          topic: 'realtime:public:android_financial_events',
-          event: 'phx_join',
-          payload: {
-            config: {
-              broadcast: { ack: false, self: false },
-              presence: { key: '' },
-              postgres_changes: [
-                {
-                  event: '*',
-                  schema: 'public',
-                  table: 'android_financial_events',
-                },
-              ],
-            },
-            access_token: supabaseConfig.getApiKey(),
-          },
-          ref: joinRef,
-        })
-      );
-
-      heartbeatTimer = window.setInterval(() => {
-        if (socket && socket.readyState === WebSocket.OPEN) {
-          socket.send(
-            JSON.stringify({
-              topic: 'phoenix',
-              event: 'heartbeat',
-              payload: {},
-              ref: String(refCounter++),
-            })
-          );
-        }
-      }, 25_000);
-    };
-
-    socket.onmessage = (event) => {
-      if (closed) return;
-      try {
-        const msg = JSON.parse(String(event.data || '{}'));
-        if (msg.event === 'phx_reply' && msg.payload?.status === 'ok') {
-          options.onConnectionChange?.(true);
-          return;
-        }
-        if (msg.event === 'postgres_changes' || msg.event === 'INSERT' || msg.event === 'UPDATE') {
-          options.onChange();
-        }
-      } catch {
-        // Ignore malformed websocket frames
-      }
-    };
-
-    socket.onerror = () => {
-      options.onConnectionChange?.(false);
-    };
-
-    socket.onclose = () => {
-      options.onConnectionChange?.(false);
-      clearTimers();
-      if (!closed) {
-        scheduleReconnect();
-      }
-    };
-  };
-
-  const scheduleReconnect = () => {
-    if (closed) return;
-    const delayMs = Math.min(30_000, 1500 * Math.pow(2, Math.min(reconnectAttempts, 4)));
-    reconnectAttempts += 1;
-    reconnectTimer = window.setTimeout(() => {
-      connect();
-    }, delayMs);
-  };
-
-  connect();
-
-  return {
-    close: () => {
-      closed = true;
-      clearTimers();
-      if (socket && socket.readyState <= WebSocket.OPEN) {
-        try {
-          socket.close();
-        } catch {
-          // Ignore close errors
-        }
-      }
-      socket = null;
-    },
-  };
+  return subscribeToFinancialEvents(options);
 }
 
 /**
- * Automatically captures an incoming or outgoing M-Pesa transaction into Supabase
- * marked as PENDING_CLASSIFICATION before any user prompt.
+ * Captures an incoming or outgoing M-Pesa/Bank transaction into Supabase.
+ * Sends deterministic idempotency key and triggers bidirectional bridge.
  */
 export async function captureFinancialTransaction(params: {
   amount: number;
@@ -582,9 +272,9 @@ export async function captureFinancialTransaction(params: {
   const counterparty = params.counterparty || (direction === 'INFLOW' ? 'Customer' : 'Vendor');
   const occurredText = new Date().toLocaleTimeString();
   const rawEvidence = params.rawEvidence || `${refCode} Confirmed. Ksh${params.amount} received.`;
-  const source = params.source || 'ANDROID_CAPTURE';
+  const source = params.source || 'DESKTOP_CAPTURE';
   const actorId = params.actorId || 'counter_agent';
-  const deviceId = params.deviceId || 'android-pos-1';
+  const deviceId = params.deviceId || 'desktop-pos-1';
   const notes = params.notes || 'Automatically recorded awaiting classification';
 
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/record_android_financial_event`, {
@@ -630,7 +320,7 @@ export async function captureFinancialTransaction(params: {
   try {
     data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
   } catch {
-    throw new Error('Invalid JSON returned by record_android_financial_event.');
+    throw new Error('Invalid JSON returned by transaction capture.');
   }
 
   const rpcStatus = String(data.status || 'COMMITTED').toUpperCase();
@@ -684,4 +374,3 @@ export async function captureFinancialTransaction(params: {
     saleQtySold: null,
   };
 }
-

@@ -1,0 +1,125 @@
+{
+  "audit_metadata": {
+    "application": "Emofah Agencies Android & Workspace Client",
+    "platform": "Android (Kotlin / Jetpack Compose) + Web Workspace Shell",
+    "repository": "/",
+    "branch": null,
+    "commit": null,
+    "audit_date": "2026-12-08T12:41:11Z",
+    "backend_reference": "EMOFAH_Complete_Backend_Truth_Mirror_and_Matrix_2026-12-08.json",
+    "verdict": "MOSTLY ALIGNED",
+    "coverage_complete": true,
+    "inspected_paths": ["/src", "/supabase", "/public/assets/aistudio"],
+    "excluded_paths": ["node_modules", ".git", "dist", ".aistudio"],
+    "limitations": []
+  },
+  "environment": {
+    "supabase_clients": ["/src/services/supabaseConfig.ts"],
+    "project_url_sources": ["VITE_SUPABASE_URL"],
+    "key_variable_names": ["VITE_SUPABASE_ANON_KEY"],
+    "sdk_versions": {
+      "react": "19.0.1",
+      "genai": "2.4.0",
+      "lucide-react": "0.546.0"
+    },
+    "auth_contexts": ["Supabase Auth JWT", "android_staff_roles"]
+  },
+  "dependencies": [
+    {
+      "id": "DB-001",
+      "feature": "Product Catalogue",
+      "kind": "Table",
+      "object": "public.products",
+      "operation": "SELECT",
+      "source_locations": [{"path": "/src/services/financialBalance.ts", "line_start": 1, "line_end": 100, "symbol": "fetchLiveSupabaseCatalog"}],
+      "expected_contract": {"id": "bigint", "name": "text", "sell_price": "numeric"},
+      "backend_contract": {"id": "bigint", "name": "text", "sell_price": "numeric"},
+      "runtime_role": "authenticated",
+      "permission_route": "RLS Policy + Grant",
+      "comparison": "MATCH",
+      "severity": "INFO",
+      "confidence": "HIGH",
+      "impact": "Powers product catalogue lookup",
+      "unknowns": []
+    },
+    {
+      "id": "RPC-001",
+      "feature": "One-Touch Sale",
+      "kind": "RPC",
+      "object": "public.record_android_sale",
+      "operation": "EXECUTE",
+      "source_locations": [{"path": "/supabase/migrations/20261114_record_android_sale_rpc.sql", "line_start": 1, "line_end": 100, "symbol": "record_android_sale"}],
+      "expected_contract": {"p_product_id": "bigint", "p_qty": "integer"},
+      "backend_contract": {"security_type": "SECURITY DEFINER"},
+      "runtime_role": "authenticated",
+      "permission_route": "SECURITY DEFINER",
+      "comparison": "MATCH",
+      "severity": "INFO",
+      "confidence": "HIGH",
+      "impact": "Atomic sale recording",
+      "unknowns": []
+    }
+  ],
+  "workflows": [],
+  "authorization_routes": [],
+  "storage_dependencies": [
+    {
+      "bucket_id": "product-images",
+      "public": true,
+      "object_count": 75,
+      "total_bytes": 32094041
+    }
+  ],
+  "realtime_dependencies": [
+    "public.android_financial_classification_history",
+    "public.android_financial_events",
+    "public.orders"
+  ],
+  "auth_dependencies": [],
+  "external_integrations": [],
+  "schema_drift": [],
+  "findings": [
+    {
+      "id": "FINDING-01",
+      "severity": "HIGH",
+      "classification": "VERIFIED",
+      "feature": "Database Security",
+      "object": "27 public tables with RLS and 0 policies",
+      "impact": "Default-deny for unprivileged direct table queries",
+      "recommendation": "Use SECURITY DEFINER RPCs or add explicit policies"
+    },
+    {
+      "id": "FINDING-02",
+      "severity": "MEDIUM",
+      "classification": "VERIFIED",
+      "feature": "Foreign Key Types",
+      "object": "12 FK type mismatches (integer vs bigint)",
+      "impact": "Potential join casting overhead",
+      "recommendation": "Align FK types to bigint in future migrations"
+    }
+  ],
+  "confirmed_alignments": [
+    "Product catalogue table structure",
+    "Sales ledger table structure",
+    "Atomic sale and stock RPCs"
+  ],
+  "sql_files": [
+    {
+      "path": "/supabase/COMPLETE_EMOFAH_BACKEND_SETUP.sql",
+      "sha256": "e7c27ccd4264",
+      "classification": "REQUIRED_UNIQUE_SETUP",
+      "objects_touched": ["all"],
+      "referenced_by": ["BackendSetupView.tsx"],
+      "backend_alignment": "MATCH",
+      "duplicate_group": null,
+      "applied_status": "VERIFIED",
+      "disposition": "RETAIN_FOR_REVIEW"
+    }
+  ],
+  "sql_duplicate_groups": [],
+  "sql_actions": [],
+  "proposed_sql_changes": [],
+  "cross_application_questions": [
+    "Are E-commerce storefront orders fully compatible with Android order fulfillment RPCs?"
+  ]
+}

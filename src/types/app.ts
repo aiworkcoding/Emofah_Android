@@ -1,4 +1,4 @@
-export type NavTab = 'home' | 'scan' | 'catalog' | 'sales' | 'stock' | 'money' | 'orders' | 'activity' | 'workspace' | 'brand' | 'settings' | 'android-hub' | 'backend';
+export type NavTab = 'home' | 'scan' | 'catalog' | 'sales' | 'stock' | 'money' | 'orders' | 'activity' | 'workspace' | 'brand' | 'settings' | 'android-hub' | 'backend' | 'truth-mirror';
 
 export type ThemePreference = 'light' | 'dark' | 'system';
 

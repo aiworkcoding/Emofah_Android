@@ -8,13 +8,23 @@ import {
 } from '../services/financialBalance';
 import {
   captureFinancialTransaction,
+  classifyTransactionAsExpense,
+  classifyTransactionAsInternalTransfer,
   classifyTransactionAsNonBusiness,
   classifyTransactionAsProduct,
   classifyTransactionAsService,
+  correctTransactionClassification,
   fetchSharedTransactions,
   subscribeToTransactionUpdates,
   type ClassificationActionResult,
 } from '../services/financialTransactions';
+import {
+  fetchSharedNotifications,
+  markAllNotificationsAsRead,
+  markNotificationAsRead,
+  subscribeToNotifications,
+  type SharedNotification,
+} from '../services/notificationService';
 import { fetchLiveSupabaseCatalog, type ProductIdentity } from '../services/productCatalog';
 
 export function useSharedTransactions() {
@@ -23,6 +33,7 @@ export function useSharedTransactions() {
   const [history, setHistory] = useState<ClassificationHistoryEntry[]>([]);
   const [serverSummary, setServerSummary] = useState<BusinessBalanceSummary | null>(null);
   const [products, setProducts] = useState<ProductIdentity[]>([]);
+  const [notifications, setNotifications] = useState<SharedNotification[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,9 +60,10 @@ export function useSharedTransactions() {
         setIsRefreshing(true);
       }
       try {
-        const [txResult, catalogResult] = await Promise.all([
+        const [txResult, catalogResult, notifResult] = await Promise.all([
           fetchSharedTransactions(150),
           opts?.includeCatalog ? fetchLiveSupabaseCatalog() : Promise.resolve(null),
+          fetchSharedNotifications({ limit: 30 }).catch(() => []),
         ]);
         if (!isMountedRef.current) return;
         setTransactions(txResult.transactions);
@@ -60,6 +72,7 @@ export function useSharedTransactions() {
         setServerSummary(txResult.serverSummary ?? null);
         setRpcDeployed(txResult.rpcDeployed);
         setWarning(txResult.warning || null);
+        setNotifications(notifResult);
         setError(null);
         setLastUpdatedAt(new Date().toLocaleTimeString());
         if (catalogResult) {
@@ -85,14 +98,35 @@ export function useSharedTransactions() {
     isMountedRef.current = true;
     void refresh({ includeCatalog: true });
 
-    const sub = subscribeToTransactionUpdates({
+    // 1. Financial events Realtime subscription
+    const subTx = subscribeToTransactionUpdates({
       onChange: () => {
         void refresh({ includeCatalog: true, silent: true });
       },
       onConnectionChange: (connected) => {
         if (isMountedRef.current) {
           setIsRealtimeConnected(connected);
+          if (connected) {
+            // Trigger reconciliation on reconnect to catch missed events
+            void refresh({ silent: true });
+          }
         }
+      },
+    });
+
+    // 2. Shared notifications Realtime subscription
+    const subNotif = subscribeToNotifications({
+      onNewNotification: (newNotif) => {
+        if (isMountedRef.current) {
+          setNotifications((prev) => [newNotif, ...prev.filter((n) => n.id !== newNotif.id)]);
+        }
+      },
+      onChange: () => {
+        void fetchSharedNotifications({ limit: 30 })
+          .then((items) => {
+            if (isMountedRef.current) setNotifications(items);
+          })
+          .catch(() => {});
       },
     });
 
@@ -113,7 +147,8 @@ export function useSharedTransactions() {
 
     return () => {
       isMountedRef.current = false;
-      sub.close();
+      subTx.close();
+      subNotif.close();
       window.clearInterval(pollId);
       window.removeEventListener('focus', handleVisibilityOrFocus);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
@@ -151,6 +186,10 @@ export function useSharedTransactions() {
       try {
         const result = await classifyTransactionAsProduct(params);
         return await applyClassificationOutcome(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Product classification failed.';
+        setActionFeedback({ tone: 'error', message: msg });
+        throw err;
       } finally {
         if (isMountedRef.current) setBusyEventId(null);
       }
@@ -164,6 +203,44 @@ export function useSharedTransactions() {
       try {
         const result = await classifyTransactionAsService(params);
         return await applyClassificationOutcome(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Service classification failed.';
+        setActionFeedback({ tone: 'error', message: msg });
+        throw err;
+      } finally {
+        if (isMountedRef.current) setBusyEventId(null);
+      }
+    },
+    [applyClassificationOutcome]
+  );
+
+  const classifyAsExpense = useCallback(
+    async (params: Parameters<typeof classifyTransactionAsExpense>[0]) => {
+      setBusyEventId(params.eventId);
+      try {
+        const result = await classifyTransactionAsExpense(params);
+        return await applyClassificationOutcome(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Business expense classification failed.';
+        setActionFeedback({ tone: 'error', message: msg });
+        throw err;
+      } finally {
+        if (isMountedRef.current) setBusyEventId(null);
+      }
+    },
+    [applyClassificationOutcome]
+  );
+
+  const classifyAsInternalTransfer = useCallback(
+    async (params: Parameters<typeof classifyTransactionAsInternalTransfer>[0]) => {
+      setBusyEventId(params.eventId);
+      try {
+        const result = await classifyTransactionAsInternalTransfer(params);
+        return await applyClassificationOutcome(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Internal transfer classification failed.';
+        setActionFeedback({ tone: 'error', message: msg });
+        throw err;
       } finally {
         if (isMountedRef.current) setBusyEventId(null);
       }
@@ -177,6 +254,27 @@ export function useSharedTransactions() {
       try {
         const result = await classifyTransactionAsNonBusiness(params);
         return await applyClassificationOutcome(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Non-business exclusion failed.';
+        setActionFeedback({ tone: 'error', message: msg });
+        throw err;
+      } finally {
+        if (isMountedRef.current) setBusyEventId(null);
+      }
+    },
+    [applyClassificationOutcome]
+  );
+
+  const correctClassification = useCallback(
+    async (params: Parameters<typeof correctTransactionClassification>[0]) => {
+      setBusyEventId(params.eventId);
+      try {
+        const result = await correctTransactionClassification(params);
+        return await applyClassificationOutcome(result);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Classification correction failed.';
+        setActionFeedback({ tone: 'error', message: msg });
+        throw err;
       } finally {
         if (isMountedRef.current) setBusyEventId(null);
       }
@@ -231,6 +329,21 @@ export function useSharedTransactions() {
     [refresh]
   );
 
+  const handleMarkNotificationRead = useCallback(async (id: string) => {
+    await markNotificationAsRead(id);
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+  }, []);
+
+  const handleMarkAllNotificationsRead = useCallback(async () => {
+    await markAllNotificationsAsRead();
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+  }, []);
+
+  const unreadNotificationCount = useMemo(
+    () => notifications.filter((n) => !n.isRead).length,
+    [notifications]
+  );
+
   return {
     transactions,
     pendingTransactions,
@@ -238,6 +351,8 @@ export function useSharedTransactions() {
     history,
     products,
     summary,
+    notifications,
+    unreadNotificationCount,
     isLoading,
     isRefreshing,
     error,
@@ -252,6 +367,11 @@ export function useSharedTransactions() {
     captureTransaction,
     classifyAsProduct,
     classifyAsService,
+    classifyAsExpense,
+    classifyAsInternalTransfer,
     classifyAsNonBusiness,
+    correctClassification,
+    markNotificationRead: handleMarkNotificationRead,
+    markAllNotificationsRead: handleMarkAllNotificationsRead,
   };
 }
